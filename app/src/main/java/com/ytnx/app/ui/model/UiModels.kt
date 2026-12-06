@@ -1,0 +1,81 @@
+package com.ytnx.app.ui.model
+
+data class VideoItem(
+    val id: String,
+    val title: String,
+    val channel: String,
+    val meta: String,
+    val duration: String,
+    val thumbnailUrl: String,
+    val tabId: String = "all",
+    val progress: Float = 0f,
+)
+
+data class CustomTab(
+    val id: String,
+    val label: String,
+    val query: String,
+)
+
+data class OfflineItem(
+    val video: VideoItem,
+    val quality: String,
+    val sizeLabel: String,
+    val progress: Float = 1f,
+)
+
+data class PlaylistItem(
+    val id: String,
+    val name: String,
+    val videos: List<VideoItem> = emptyList(),
+)
+
+object SampleCatalog {
+    val defaultTabs = listOf(
+        CustomTab("all", "ทั้งหมด", ""),
+        CustomTab("ai", "AI & Code", "android compose"),
+        CustomTab("music", "เพลงฟังสบาย", "lofi"),
+        CustomTab("nature", "สารคดี 4K", "4k nature"),
+    )
+
+    val videos = listOf(
+        VideoItem(
+            id = "jNQXAC9IVRw",
+            title = "Me at the zoo (ต้นฉบับ YouTube คลิปแรก)",
+            channel = "jawed",
+            meta = "340M วิว · 19 ปีที่แล้ว",
+            duration = "00:19",
+            thumbnailUrl = "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg",
+            tabId = "all",
+            progress = 0.7f,
+        ),
+        VideoItem(
+            id = "aqz-KE-bpKQ",
+            title = "Big Buck Bunny 60fps 4K — Open Movie",
+            channel = "Blender Foundation",
+            meta = "18M วิว · 6 ปีที่แล้ว",
+            duration = "10:34",
+            thumbnailUrl = "https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg",
+            tabId = "nature",
+            progress = 0.25f,
+        ),
+        VideoItem(
+            id = "YE7VzlLtp-4",
+            title = "Big Buck Bunny — 4K HDR Showcase",
+            channel = "Blender Studio",
+            meta = "9.2M วิว · 4 ปีที่แล้ว",
+            duration = "09:56",
+            thumbnailUrl = "https://i.ytimg.com/vi/YE7VzlLtp-4/hqdefault.jpg",
+            tabId = "ai",
+        ),
+        VideoItem(
+            id = "jfKfPfyJRdk",
+            title = "lofi hip hop radio — beats to relax/study to",
+            channel = "Lofi Girl",
+            meta = "Live · 28K กำลังดู",
+            duration = "LIVE",
+            thumbnailUrl = "https://i.ytimg.com/vi/jfKfPfyJRdk/hqdefault.jpg",
+            tabId = "music",
+        ),
+    )
+}

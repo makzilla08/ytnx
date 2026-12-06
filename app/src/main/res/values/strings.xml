@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ytnx</string>
+    <string name="video_id_hint">videoId หรือ URL ของ YouTube</string>
+    <string name="play">▶ เล่น</string>
+    <string name="default_video_id">jNQXAC9IVRw</string>
+</resources>

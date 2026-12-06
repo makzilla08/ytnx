@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ytnx — UI Design System & High-Fidelity Mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg-base: #0A0A0E;
+    --bg-surface: #14141B;
+    --bg-elevated: #1E1E28;
+    --border-subtle: rgba(255, 255, 255, 0.08);
+    --text-primary: #F5F5F7;
+    --text-secondary: #9A9AA6;
+    --accent: #FF3B5C;
+    --accent-glow: rgba(255, 59, 92, 0.38);
+    --focus-ring: #FFFFFF;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #060609;
+    color: var(--text-primary);
+    font-family: 'Noto Sans Thai', 'Inter', sans-serif;
+    padding: 40px 24px 80px;
+    line-height: 1.5;
+  }
+
+  .container { max-width: 1280px; margin: 0 auto; }
+
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 20px;
+    margin-bottom: 40px;
+  }
+  header h1 { font-size: 28px; font-weight: 700; letter-spacing: -0.5px; }
+  header h1 span { color: var(--accent); }
+  header p { color: var(--text-secondary); font-size: 14px; margin-top: 4px; }
+  .badge {
+    background: rgba(255, 59, 92, 0.14);
+    color: var(--accent);
+    border: 1px solid rgba(255, 59, 92, 0.3);
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .section-title {
+    font-size: 18px;
+    font-weight: 600;
+    margin: 44px 0 18px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .section-title::before {
+    content: "";
+    width: 4px;
+    height: 18px;
+    background: var(--accent);
+    border-radius: 4px;
+  }
+
+  /* Design Tokens */
+  .tokens-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 14px;
+  }
+  .token-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: 14px;
+    padding: 14px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .swatch {
+    width: 40px; height: 40px; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.12);
+    flex-shrink: 0;
+  }
+  .token-name { font-size: 13px; font-weight: 600; }
+  .token-hex { font-size: 12px; color: var(--text-secondary); font-family: monospace; }
+
+  /* TV Mockup (16:9) */
+  .tv-frame {
+    background: var(--bg-base);
+    border: 10px solid #1C1C24;
+    border-radius: 22px;
+    box-shadow: 0 30px 80px rgba(0,0,0,0.75);
+    overflow: hidden;
+    aspect-ratio: 16 / 9;
+    display: flex;
+    flex-direction: column;
+    padding: 28px 36px;
+    position: relative;
+  }
+  .tv-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 26px;
+  }
+  .tv-nav { display: flex; align-items: center; gap: 10px; }
+  .tv-pill {
+    padding: 8px 18px;
+    border-radius: 999px;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    background: transparent;
+  }
+  .tv-pill.active {
+    background: var(--text-primary);
+    color: #0A0A0E;
+    font-weight: 600;
+  }
+  .tv-search-pill {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    padding: 8px 18px;
+    border-radius: 999px;
+    font-size: 14px;
+    color: var(--text-secondary);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .tv-brand { font-weight: 700; font-size: 20px; letter-spacing: -0.5px; }
+  .tv-brand span { color: var(--accent); }
+
+  .tv-row-label {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin-bottom: 14px;
+  }
+  .tv-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 18px;
+    margin-bottom: 24px;
+  }
+  .tv-card {
+    transition: transform 0.2s ease;
+  }
+  .tv-card.focused {
+    transform: scale(1.04);
+  }
+  .tv-thumb {
+    aspect-ratio: 16 / 9;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #252533, #171720);
+    position: relative;
+    overflow: hidden;
+    border: 2px solid transparent;
+  }
+  .tv-card.focused .tv-thumb {
+    border-color: var(--focus-ring);
+    box-shadow: 0 0 28px var(--accent-glow);
+  }
+  .thumb-art-1 { background: linear-gradient(135deg, #2b1d3d, #ff3b5c55); }
+  .thumb-art-2 { background: linear-gradient(135deg, #163042, #00c2ff44); }
+  .thumb-art-3 { background: linear-gradient(135deg, #2a2b1c, #ffb02044); }
+  .thumb-art-4 { background: linear-gradient(135deg, #1b3329, #2ee59d44); }
+
+  .duration-badge {
+    position: absolute;
+    bottom: 8px; right: 8px;
+    background: rgba(0,0,0,0.78);
+    backdrop-filter: blur(6px);
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .progress-mini {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    height: 3px;
+    background: rgba(255,255,255,0.2);
+  }
+  .progress-mini > div {
+    height: 100%;
+    background: var(--accent);
+  }
+  .tv-card-title {
+    font-size: 13px;
+    font-weight: 600;
+    margin-top: 10px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .tv-card-meta {
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-top: 3px;
+  }
+
+  /* Phone Mockups */
+  .phones-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 36px;
+    justify-content: center;
+  }
+  .phone-frame {
+    width: 340px;
+    height: 700px;
+    background: var(--bg-base);
+    border: 10px solid #1C1C24;
+    border-radius: 38px;
+    box-shadow: 0 30px 70px rgba(0,0,0,0.75);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .phone-header {
+    padding: 16px 18px 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .phone-chips {
+    display: flex;
+    gap: 8px;
+    padding: 0 18px 14px;
+    overflow: hidden;
+  }
+  .chip {
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 500;
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+  .chip.active {
+    background: var(--text-primary);
+    color: #0A0A0E;
+    font-weight: 600;
+  }
+  .phone-feed {
+    flex: 1;
+    overflow: hidden;
+    padding: 0 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .phone-video-row {
+    display: flex;
+    gap: 10px;
+    margin-top: 10px;
+    align-items: flex-start;
+  }
+  .avatar {
+    width: 34px; height: 34px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--accent), #6b4cff);
+    flex-shrink: 0;
+  }
+  .mini-player {
+    background: rgba(28, 28, 38, 0.92);
+    backdrop-filter: blur(16px);
+    border-top: 1px solid var(--border-subtle);
+    padding: 8px 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .mini-thumb {
+    width: 52px; height: 30px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #2b1d3d, #ff3b5c77);
+  }
+  .mini-info { flex: 1; min-width: 0; }
+  .mini-info div:first-child {
+    font-size: 12px; font-weight: 600;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .mini-info div:last-child { font-size: 11px; color: var(--text-secondary); }
+  .phone-bottom-nav {
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    justify-content: space-around;
+    padding: 10px 0 16px;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+  .phone-bottom-nav .active { color: var(--text-primary); font-weight: 600; }
+
+  /* Phone Player */
+  .player-video-box {
+    aspect-ratio: 16 / 9;
+    background: linear-gradient(135deg, #1b1528, #38182d);
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .play-circle {
+    width: 52px; height: 52px;
+    border-radius: 50%;
+    background: rgba(0,0,0,0.55);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,0.2);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 18px;
+  }
+  .player-scrubber {
+    position: absolute; bottom: 0; left: 0; right: 0;
+    height: 3px; background: rgba(255,255,255,0.25);
+  }
+  .player-scrubber > div { width: 42%; height: 100%; background: var(--accent); }
+  .player-details { padding: 16px 18px; }
+  .player-title { font-size: 15px; font-weight: 700; line-height: 1.35; }
+  .player-meta { font-size: 12px; color: var(--text-secondary); margin-top: 6px; }
+  .channel-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-top: 14px; padding-bottom: 14px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  .sub-btn {
+    background: var(--text-primary);
+    color: #0A0A0E;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .action-pills {
+    display: flex; gap: 8px; margin-top: 12px;
+  }
+  .action-pill {
+    background: var(--bg-elevated);
+    padding: 7px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    color: var(--text-primary);
+  }
+  .upnext-item {
+    display: flex; gap: 10px; margin-top: 14px;
+  }
+  .upnext-thumb {
+    width: 118px; aspect-ratio: 16 / 9;
+    border-radius: 8px;
+    flex-shrink: 0;
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1><span>ytnx</span> — Design System &amp; UI Mockup</h1>
+      <p>Modern Dark Theater · Compose (Phone) + Compose for TV · Ad-Free by Construction</p>
+    </div>
+    <div class="badge">M1 Design Spec</div>
+  </header>
+
+  <div class="section-title">1. Color Tokens (OLED Dark Theater)</div>
+  <div class="tokens-grid">
+    <div class="token-card"><div class="swatch" style="background:#0A0A0E"></div><div><div class="token-name">Background Base</div><div class="token-hex">#0A0A0E</div></div></div>
+    <div class="token-card"><div class="swatch" style="background:#14141B"></div><div><div class="token-name">Surface / Nav</div><div class="token-hex">#14141B</div></div></div>
+    <div class="token-card"><div class="swatch" style="background:#1E1E28"></div><div><div class="token-name">Elevated Card</div><div class="token-hex">#1E1E28</div></div></div>
+    <div class="token-card"><div class="swatch" style="background:#FF3B5C"></div><div><div class="token-name">Primary Accent</div><div class="token-hex">#FF3B5C</div></div></div>
+    <div class="token-card"><div class="swatch" style="background:#F5F5F7"></div><div><div class="token-name">Text Primary</div><div class="token-hex">#F5F5F7</div></div></div>
+    <div class="token-card"><div class="swatch" style="background:#9A9AA6"></div><div><div class="token-name">Text Secondary</div><div class="token-hex">#9A9AA6</div></div></div>
+  </div>
+
+  <div class="section-title">2. TV Interface (16:9 · Compose for TV · D-Pad Focus)</div>
+  <div class="tv-frame">
+    <div class="tv-topbar">
+      <div class="tv-nav">
+        <div class="tv-search-pill">🔍 ค้นหา...</div>
+        <div class="tv-pill active">หน้าแรก</div>
+        <div class="tv-pill">ติดตาม</div>
+        <div class="tv-pill">ประวัติ</div>
+      </div>
+      <div class="tv-brand"><span>yt</span>nx</div>
+    </div>
+
+    <div class="tv-row-label">กำลังมาแรง · แนะนำสำหรับคุณ</div>
+    <div class="tv-grid">
+      <div class="tv-card focused">
+        <div class="tv-thumb thumb-art-1"><div class="duration-badge">14:22</div></div>
+        <div class="tv-card-title">รีวิวเจาะลึกสถาปัตยกรรมไร้โฆษณาบน Android TV</div>
+        <div class="tv-card-meta">Tech Studio · 240K วิว · 1 วัน</div>
+      </div>
+      <div class="tv-card">
+        <div class="tv-thumb thumb-art-2"><div class="duration-badge">08:45</div></div>
+        <div class="tv-card-title">Lo-Fi Beats สำหรับเขียนโค้ดตอนกลางคืน</div>
+        <div class="tv-card-meta">Chill Lab · 1.1M วิว · 3 สัปดาห์</div>
+      </div>
+      <div class="tv-card">
+        <div class="tv-thumb thumb-art-3"><div class="duration-badge">22:10</div></div>
+        <div class="tv-card-title">สารคดีธรรมชาติ 4K HDR — ป่าฝนเขตร้อน</div>
+        <div class="tv-card-meta">Earth 4K · 890K วิว · 5 วัน</div>
+      </div>
+      <div class="tv-card">
+        <div class="tv-thumb thumb-art-4"><div class="duration-badge">05:18</div></div>
+        <div class="tv-card-title">เทคนิค Compose for TV ให้ลื่น 60fps</div>
+        <div class="tv-card-meta">Android Dev · 42K วิว · 2 วัน</div>
+      </div>
+    </div>
+
+    <div class="tv-row-label">ดูต่อจากเดิม</div>
+    <div class="tv-grid" style="margin-bottom:0">
+      <div class="tv-card">
+        <div class="tv-thumb thumb-art-2"><div class="progress-mini"><div style="width:65%"></div></div></div>
+        <div class="tv-card-title">เจาะลึก Media3 ExoPlayer HLS</div>
+      </div>
+      <div class="tv-card">
+        <div class="tv-thumb thumb-art-4"><div class="progress-mini"><div style="width:30%"></div></div></div>
+        <div class="tv-card-title">สรุปข่าวเทคโนโลยีประจำสัปดาห์</div>
+      </div>
+      <div class="tv-card">
+        <div class="tv-thumb thumb-art-1"><div class="progress-mini"><div style="width:85%"></div></div></div>
+        <div class="tv-card-title">Me at the zoo (4K Remastered)</div>
+      </div>
+      <div class="tv-card">
+        <div class="tv-thumb thumb-art-3"><div class="progress-mini"><div style="width:15%"></div></div></div>
+        <div class="tv-card-title">กาแฟดริปยามเช้า · Vlog</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-title">3. Mobile Interface (Phone · Material 3 · One-Handed)</div>
+  <div class="phones-row">
+    <!-- Phone Home -->
+    <div class="phone-frame">
+      <div class="phone-header">
+        <div class="tv-brand"><span>yt</span>nx</div>
+        <div style="display:flex;gap:14px;font-size:16px;color:var(--text-secondary)">
+          <span>🔍</span><span>⚙</span>
+        </div>
+      </div>
+      <div class="phone-chips">
+        <div class="chip active">ทั้งหมด</div>
+        <div class="chip">AI &amp; Code</div>
+        <div class="chip">บอลพรีเมียร์</div>
+        <div class="chip" style="border:1px dashed rgba(255,255,255,0.25);color:var(--text-primary)">+ แท็บ</div>
+      </div>
+      <div class="phone-feed">
+        <div>
+          <div class="tv-thumb thumb-art-1"><div class="duration-badge">14:22</div></div>
+          <div class="phone-video-row">
+            <div class="avatar"></div>
+            <div>
+              <div class="tv-card-title" style="margin-top:0">รีวิวเจาะลึกสถาปัตยกรรมไร้โฆษณาบน Android</div>
+              <div class="tv-card-meta">Tech Studio · 240K วิว · 1 วันที่แล้ว</div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div class="tv-thumb thumb-art-2"><div class="duration-badge">08:45</div></div>
+          <div class="phone-video-row">
+            <div class="avatar" style="background:linear-gradient(135deg,#00c2ff,#2ee59d)"></div>
+            <div>
+              <div class="tv-card-title" style="margin-top:0">Lo-Fi Beats สำหรับเขียนโค้ดตอนกลางคืน</div>
+              <div class="tv-card-meta">Chill Lab · 1.1M วิว · 3 สัปดาห์</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="mini-player">
+        <div class="mini-thumb"></div>
+        <div class="mini-info">
+          <div>Me at the zoo</div>
+          <div>jawed · กำลังเล่น</div>
+        </div>
+        <div style="font-size:16px;padding:0 6px">⏸</div>
+      </div>
+      <div class="phone-bottom-nav">
+        <div class="active">🏠 หน้าแรก</div>
+        <div>📺 ติดตาม</div>
+        <div>⬇ ออฟไลน์</div>
+      </div>
+    </div>
+
+    <!-- Phone Player -->
+    <div class="phone-frame">
+      <div class="player-video-box">
+        <div class="play-circle">▶</div>
+        <div class="player-scrubber"><div></div></div>
+      </div>
+      <div class="player-details">
+        <div class="player-title">รีวิวเจาะลึกสถาปัตยกรรมไร้โฆษณาบน Android TV &amp; Mobile</div>
+        <div class="player-meta">240K วิว · 1 วันที่ผ่านมา</div>
+        <div class="channel-bar">
+          <div style="display:flex;align-items:center;gap:10px">
+            <div class="avatar"></div>
+            <div>
+              <div style="font-size:13px;font-weight:600">Tech Studio</div>
+              <div style="font-size:11px;color:var(--text-secondary)">ผู้ติดตาม 420K</div>
+            </div>
+          </div>
+          <div class="sub-btn">ติดตาม</div>
+        </div>
+        <div class="action-pills">
+          <div class="action-pill" style="background:rgba(255,59,92,0.18);border:1px solid rgba(255,59,92,0.45);color:#FF6B84;font-weight:600">⬇ ดาวน์โหลด</div>
+          <div class="action-pill">HD 1080p</div>
+          <div class="action-pill">CC</div>
+          <div class="action-pill">1.0x</div>
+        </div>
+        <div style="font-size:13px;font-weight:600;margin-top:18px">วิดีโอถัดไป</div>
+        <div class="upnext-item">
+          <div class="upnext-thumb thumb-art-2"></div>
+          <div>
+            <div class="tv-card-title" style="margin-top:0;font-size:12px">Lo-Fi Beats สำหรับเขียนโค้ด</div>
+            <div class="tv-card-meta" style="font-size:11px">Chill Lab · 1.1M วิว</div>
+          </div>
+        </div>
+        <div class="upnext-item">
+          <div class="upnext-thumb thumb-art-3"></div>
+          <div>
+            <div class="tv-card-title" style="margin-top:0;font-size:12px">สารคดีธรรมชาติ 4K HDR</div>
+            <div class="tv-card-meta" style="font-size:11px">Earth 4K · 890K วิว</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
