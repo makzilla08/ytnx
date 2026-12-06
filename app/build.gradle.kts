@@ -24,6 +24,7 @@ android {
         }
         create("tv") {
             dimension = "screen"
+            applicationIdSuffix = ".tv"
         }
     }
 

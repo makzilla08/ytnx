@@ -2,6 +2,8 @@ package com.ytnx.player
 
 import android.content.Context
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -17,7 +19,16 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 @OptIn(markerClass = [UnstableApi::class])
 class PlaybackEngine(context: Context) {
 
-    val player: ExoPlayer = ExoPlayer.Builder(context).build()
+    val player: ExoPlayer = ExoPlayer.Builder(context)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(),
+            true,
+        )
+        .setWakeMode(C.WAKE_MODE_NETWORK)
+        .build()
 
     private val dataSourceFactory = DefaultDataSource.Factory(context)
 

@@ -60,9 +60,11 @@ fun AppScreen(
     onRegisterPlaybackEnded: (() -> Unit) -> Unit,
     bindPlayerView: (PlayerView) -> Unit,
 ) {
-    var bottomTab by remember { mutableIntStateOf(0) } // 0=Home, 1=Subs, 2=Offline
+    var bottomTab by remember { mutableIntStateOf(0) } // 0=หน้าแรก, 1=การติดตาม, 2=เพลย์ลิสต์, 3=คลัง(ออฟไลน์)
     var tabs by remember { mutableStateOf(SampleCatalog.defaultTabs) }
     var selectedTabId by remember { mutableStateOf("all") }
+    var subscribedChannels by remember { mutableStateOf(listOf("Blender Foundation", "Lofi Girl")) }
+    var selectedChannelFilter by remember { mutableStateOf<String?>(null) }
     var showAddTabDialog by remember { mutableStateOf(false) }
     var showManageTabsDialog by remember { mutableStateOf(false) }
     var showSearchScreen by remember { mutableStateOf(false) }
@@ -72,7 +74,7 @@ fun AppScreen(
 
     LaunchedEffect(isFullscreen) {
         activity?.requestedOrientation = if (isFullscreen) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         } else {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
@@ -146,7 +148,7 @@ fun AppScreen(
                             selected = bottomTab == 0,
                             onClick = { bottomTab = 0; showFullPlayer = false },
                             icon = { Icon(Icons.Default.Home, contentDescription = "หน้าแรก") },
-                            label = { Text("หน้าแรก", fontSize = 11.sp) },
+                            label = { Text("หน้าแรก", fontSize = 10.sp) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = TextPrimary,
                                 selectedTextColor = TextPrimary,
@@ -157,9 +159,14 @@ fun AppScreen(
                         )
                         NavigationBarItem(
                             selected = bottomTab == 1,
-                            onClick = { bottomTab = 1; showFullPlayer = false },
-                            icon = { Icon(Icons.Default.PlaylistPlay, contentDescription = "เพลย์ลิสต์") },
-                            label = { Text("เพลย์ลิสต์", fontSize = 11.sp) },
+                            onClick = {
+                                bottomTab = 1
+                                showFullPlayer = false
+                                val q = selectedChannelFilter ?: subscribedChannels.firstOrNull().orEmpty()
+                                if (q.isNotBlank()) onSearchQuery(q)
+                            },
+                            icon = { Icon(Icons.Default.Subscriptions, contentDescription = "การติดตาม") },
+                            label = { Text("การติดตาม", fontSize = 10.sp) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = TextPrimary,
                                 selectedTextColor = TextPrimary,
@@ -171,6 +178,19 @@ fun AppScreen(
                         NavigationBarItem(
                             selected = bottomTab == 2,
                             onClick = { bottomTab = 2; showFullPlayer = false },
+                            icon = { Icon(Icons.Default.PlaylistPlay, contentDescription = "เพลย์ลิสต์") },
+                            label = { Text("เพลย์ลิสต์", fontSize = 10.sp) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = TextPrimary,
+                                selectedTextColor = TextPrimary,
+                                unselectedIconColor = TextSecondary,
+                                unselectedTextColor = TextSecondary,
+                                indicatorColor = BgElevated,
+                            ),
+                        )
+                        NavigationBarItem(
+                            selected = bottomTab == 3,
+                            onClick = { bottomTab = 3; showFullPlayer = false },
                             icon = {
                                 BadgedBox(
                                     badge = {
@@ -181,10 +201,10 @@ fun AppScreen(
                                         }
                                     },
                                 ) {
-                                    Icon(Icons.Default.DownloadDone, contentDescription = "ออฟไลน์")
+                                    Icon(Icons.Default.DownloadDone, contentDescription = "คลัง")
                                 }
                             },
-                            label = { Text("ออฟไลน์", fontSize = 11.sp) },
+                            label = { Text("คลัง", fontSize = 10.sp) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = TextPrimary,
                                 selectedTextColor = TextPrimary,
@@ -261,7 +281,28 @@ fun AppScreen(
                         onAddToPlaylist = { playlistTargetVideo = it },
                         onOpenMenu = { actionMenuVideo = it },
                     )
-                    1 -> PhonePlaylistScreen(
+                    1 -> PhoneSubscriptionsScreen(
+                        channels = subscribedChannels,
+                        selectedChannel = selectedChannelFilter,
+                        videos = searchResults,
+                        isLoading = isSearching,
+                        onSelectChannel = { ch ->
+                            selectedChannelFilter = ch
+                            val q = ch ?: subscribedChannels.firstOrNull().orEmpty()
+                            if (q.isNotBlank()) onSearchQuery(q)
+                        },
+                        onAddChannel = { ch ->
+                            if (ch !in subscribedChannels) subscribedChannels = subscribedChannels + ch
+                            selectedChannelFilter = ch
+                            onSearchQuery(ch)
+                        },
+                        onPlayVideo = {
+                            onPlayVideo(it)
+                            showFullPlayer = true
+                        },
+                        onOpenMenu = { actionMenuVideo = it },
+                    )
+                    2 -> PhonePlaylistScreen(
                         playlists = playlists,
                         onPlayPlaylist = { pl ->
                             if (pl.videos.isNotEmpty()) {
@@ -284,7 +325,7 @@ fun AppScreen(
                             }
                         },
                     )
-                    2 -> PhoneOfflineScreen(
+                    3 -> PhoneOfflineScreen(
                         items = offlineItems,
                         onPlay = {
                             onPlayVideo(it)
@@ -469,11 +510,46 @@ private fun PhoneHomeScreen(
             )
         }
 
-        LazyColumn(
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            modifier = Modifier.fillMaxSize(),
-        ) {
+        if (isLoading && videos.isEmpty()) {
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(4) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(BgSurface),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 10.dp)
+                                .fillMaxWidth(0.75f)
+                                .height(14.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(BgSurface),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 6.dp)
+                                .fillMaxWidth(0.45f)
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(BgSurface),
+                        )
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
             items(videos, key = { it.id }) { video ->
                 Column(modifier = Modifier.fillMaxWidth().clickable { onPlayVideo(video) }) {
                     Box(
@@ -532,6 +608,7 @@ private fun PhoneHomeScreen(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -653,6 +730,18 @@ private fun PhonePlayerScreen(
             }
             if (isLoading) {
                 CircularProgressIndicator(color = AccentRed, modifier = Modifier.align(Alignment.Center))
+            } else if (statusMessage?.startsWith("✗") == true) {
+                Text(
+                    text = statusMessage,
+                    color = TextPrimary,
+                    fontSize = 13.sp,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xCC000000))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                )
             }
         }
 
@@ -983,6 +1072,119 @@ private fun ManageTabsDialog(
             TextButton(onClick = onDismiss) { Text("เสร็จสิ้น", color = AccentRed) }
         },
     )
+}
+
+@Composable
+private fun PhoneSubscriptionsScreen(
+    channels: List<String>,
+    selectedChannel: String?,
+    videos: List<VideoItem>,
+    isLoading: Boolean,
+    onSelectChannel: (String?) -> Unit,
+    onAddChannel: (String) -> Unit,
+    onPlayVideo: (VideoItem) -> Unit,
+    onOpenMenu: (VideoItem) -> Unit,
+) {
+    var showAdd by remember { mutableStateOf(false) }
+    var newChannel by remember { mutableStateOf("") }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("การติดตาม", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            TextButton(onClick = { showAdd = true }) {
+                Text("+ ช่อง", color = AccentRed, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(bottom = 10.dp),
+        ) {
+            item {
+                val selected = selectedChannel == null
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (selected) TextPrimary else BgElevated)
+                        .clickable { onSelectChannel(null) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) {
+                    Text("ทั้งหมด", color = if (selected) BgBase else TextSecondary, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+            items(channels, key = { it }) { ch ->
+                val selected = selectedChannel == ch
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (selected) TextPrimary else BgElevated)
+                        .clickable { onSelectChannel(ch) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) {
+                    Text(ch, color = if (selected) BgBase else TextSecondary, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
+
+        if (isLoading) {
+            LinearProgressIndicator(color = AccentRed, trackColor = BgElevated, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
+        }
+
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            items(videos, key = { it.id }) { video ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { onPlayVideo(video) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AsyncImage(
+                        model = video.thumbnailUrl,
+                        contentDescription = video.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.width(132.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
+                    )
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                        Text(video.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("${video.channel} · ${video.duration}", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
+                    }
+                    IconButton(onClick = { onOpenMenu(video) }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "ตัวเลือก", tint = TextSecondary)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAdd) {
+        AlertDialog(
+            onDismissRequest = { showAdd = false },
+            containerColor = BgSurface,
+            title = { Text("ติดตามช่องเพิ่ม", color = TextPrimary) },
+            text = {
+                OutlinedTextField(value = newChannel, onValueChange = { newChannel = it }, label = { Text("ชื่อช่อง YouTube") }, singleLine = true)
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (newChannel.isNotBlank()) {
+                        onAddChannel(newChannel.trim())
+                        newChannel = ""
+                        showAdd = false
+                    }
+                }) { Text("ติดตาม", color = AccentRed) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAdd = false }) { Text("ยกเลิก", color = TextSecondary) }
+            },
+        )
+    }
 }
 
 @Composable

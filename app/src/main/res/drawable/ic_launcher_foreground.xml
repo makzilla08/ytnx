@@ -3,12 +3,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer rounded theater frame -->
     <path
-        android:fillColor="#1E1E28"
-        android:pathData="M30,30 L78,30 A10,10 0 0,1 88,40 L88,68 A10,10 0 0,1 78,78 L30,78 A10,10 0 0,1 20,68 L20,40 A10,10 0 0,1 30,30 Z" />
-    <!-- Accent Play Triangle -->
-    <path
-        android:fillColor="#FF3B5C"
-        android:pathData="M45,40 L69,54 L45,68 Z" />
+        android:fillColor="#FF4500"
+        android:pathData="M40,32 L76,54 L40,76 Z" />
 </vector>

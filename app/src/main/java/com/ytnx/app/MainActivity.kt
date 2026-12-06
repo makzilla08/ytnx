@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity() {
     private var isLoadingStream by mutableStateOf(false)
     private var statusMessage by mutableStateOf<String?>(null)
 
-    private var feedVideos by mutableStateOf(SampleCatalog.videos)
+    private var feedVideos by mutableStateOf<List<VideoItem>>(emptyList())
     private var isLoadingFeed by mutableStateOf(false)
     private var searchResults by mutableStateOf<List<VideoItem>>(emptyList())
     private var isSearching by mutableStateOf(false)
@@ -313,8 +313,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        engine?.player?.pause()
-        isPlaying = false
+        if (packageName.endsWith(".tv")) {
+            engine?.player?.pause()
+            isPlaying = false
+        }
     }
 
     override fun onDestroy() {

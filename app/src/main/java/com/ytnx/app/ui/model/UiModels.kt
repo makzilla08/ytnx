@@ -32,10 +32,13 @@ data class PlaylistItem(
 
 object SampleCatalog {
     val defaultTabs = listOf(
-        CustomTab("all", "ทั้งหมด", ""),
-        CustomTab("ai", "AI & Code", "android compose"),
-        CustomTab("music", "เพลงฟังสบาย", "lofi"),
-        CustomTab("nature", "สารคดี 4K", "4k nature"),
+        CustomTab("all", "ยอดนิยม", ""),
+        CustomTab("news", "ข่าว", "ข่าววันนี้ ล่าสุด"),
+        CustomTab("music", "เพลง", "เพลงฮิต ฟังสบาย"),
+        CustomTab("sports", "กีฬา", "ไฮไลท์กีฬา ฟุตบอล"),
+        CustomTab("tech", "เทคโนโลยี", "รีวิวเทคโนโลยี ไอที"),
+        CustomTab("social", "Social", "กระแสดราม่า ความคิดเห็น ล่าสุด"),
+        CustomTab("ent", "บันเทิง", "ซีรี่ส์แนวตั้ง สปอยล์อนิเมะ สปอยล์หนัง"),
     )
 
     val videos = listOf(
