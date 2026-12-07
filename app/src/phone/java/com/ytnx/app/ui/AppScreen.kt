@@ -21,6 +21,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -31,7 +34,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import com.ytnx.app.data.HistoryEntry
+import com.ytnx.app.data.OfflineDownloader
+import com.ytnx.app.data.YtnxSettings
+import com.ytnx.app.data.YtnxStore
 import com.ytnx.app.ui.model.CustomTab
+import com.ytnx.app.ui.model.DownloadState
 import com.ytnx.app.ui.model.OfflineItem
 import com.ytnx.app.ui.model.PlaylistItem
 import com.ytnx.app.ui.model.SampleCatalog
@@ -50,6 +58,9 @@ fun AppScreen(
     isSearching: Boolean,
     playerRelatedResults: List<VideoItem>,
     isLoadingPlayerRelated: Boolean,
+    history: List<HistoryEntry>,
+    settings: YtnxSettings,
+    downloads: List<OfflineItem>,
     onLoadPlayerRelated: (VideoItem, String) -> Unit,
     onSelectTab: (CustomTab) -> Unit,
     onRefreshAll: (List<CustomTab>) -> Unit,
@@ -58,38 +69,44 @@ fun AppScreen(
     onPlayByIdOrUrl: (String) -> Unit,
     onTogglePlayPause: () -> Unit,
     onRegisterPlaybackEnded: (() -> Unit) -> Unit,
-    bindPlayerView: (PlayerView) -> Unit,
+    onBindPlayerView: (PlayerView) -> Unit,
+    onDetachPlayerView: (PlayerView) -> Unit,
+    onDownload: (VideoItem) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onDeleteDownload: (OfflineItem) -> Unit,
+    storageBytes: Long,
+    onDeleteAllDownloads: () -> Unit,
+    onSettingsChange: (YtnxSettings) -> Unit,
+    onClearHistory: () -> Unit,
+    onDeleteHistory: (String) -> Unit,
 ) {
-    var bottomTab by remember { mutableIntStateOf(0) } // 0=หน้าแรก, 1=การติดตาม, 2=เพลย์ลิสต์, 3=คลัง(ออฟไลน์)
-    var tabs by remember { mutableStateOf(SampleCatalog.defaultTabs) }
-    var selectedTabId by remember { mutableStateOf("all") }
-    var subscribedChannels by remember { mutableStateOf(listOf("Blender Foundation", "Lofi Girl")) }
+    var bottomTab by remember { mutableIntStateOf(0) } // 0=หน้าแรก, 1=การติดตาม, 2=เพลย์ลิสต์, 3=คลัง
+    var librarySection by remember { mutableIntStateOf(0) } // 0=ออฟไลน์, 1=ประวัติ
+    var tabs by remember { PersistedState(YtnxStore.tabs) { YtnxStore.tabs = it } }
+    var selectedTabId by remember { PersistedState(YtnxStore.selectedTabId) { YtnxStore.selectedTabId = it } }
+    var subscribedChannels by remember {
+        PersistedState(YtnxStore.subscribedChannels) { YtnxStore.subscribedChannels = it }
+    }
     var selectedChannelFilter by remember { mutableStateOf<String?>(null) }
     var showAddTabDialog by remember { mutableStateOf(false) }
     var showManageTabsDialog by remember { mutableStateOf(false) }
     var showSearchScreen by remember { mutableStateOf(false) }
     var showFullPlayer by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
     val activity = LocalContext.current as? Activity
 
     LaunchedEffect(isFullscreen) {
         activity?.requestedOrientation = if (isFullscreen) {
-            ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+            // เต็มจอ = หมุนแนวนอนเสมอ (เหมือน YouTube) — ไม่งั้นวิดีโอ 16:9 จะเหลือแถบแคบกลางจอแนวตั้ง
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
-    var offlineItems by remember { mutableStateOf(listOf<OfflineItem>()) }
-    var playlists by remember {
-        mutableStateOf(
-            listOf(
-                PlaylistItem("fav", "รายการโปรด", emptyList()),
-                PlaylistItem("later", "ดูภายหลัง", emptyList()),
-            ),
-        )
-    }
+    var playlists by remember { PersistedState(YtnxStore.playlists) { YtnxStore.playlists = it } }
     var playlistTargetVideo by remember { mutableStateOf<VideoItem?>(null) }
-    var activeQueue by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
+    var activeQueue by remember { PersistedState(YtnxStore.sessionQueue) { YtnxStore.sessionQueue = it } }
     var actionMenuVideo by remember { mutableStateOf<VideoItem?>(null) }
 
     fun playNextInQueue(video: VideoItem) {
@@ -110,24 +127,28 @@ fun AppScreen(
         }
     }
 
-    fun advanceQueue() {
-        val next = activeQueue.firstOrNull() ?: return
+    fun advanceQueue(): Boolean {
+        val next = activeQueue.firstOrNull() ?: return false
         activeQueue = activeQueue.drop(1)
         onPlayVideo(next)
+        return true
     }
 
-    LaunchedEffect(Unit) {
-        onRegisterPlaybackEnded { advanceQueue() }
+    LaunchedEffect(settings.autoplayNext) {
+        onRegisterPlaybackEnded {
+            if (settings.autoplayNext) advanceQueue()
+        }
     }
 
     val selectedTab = remember(tabs, selectedTabId) {
         tabs.firstOrNull { it.id == selectedTabId } ?: tabs.first()
     }
 
-    fun queueDownload(video: VideoItem) {
-        if (offlineItems.none { it.video.id == video.id }) {
-            offlineItems = listOf(OfflineItem(video, "720p", "42 MB", 1f)) + offlineItems
-        }
+    fun downloadOf(video: VideoItem): OfflineItem? = downloads.firstOrNull { it.video.id == video.id }
+
+    fun startDownload(video: VideoItem) {
+        val existing = downloadOf(video)
+        if (existing == null || existing.state == DownloadState.FAILED || existing.state == DownloadState.INTERRUPTED) onDownload(video)
     }
 
     Scaffold(
@@ -194,9 +215,9 @@ fun AppScreen(
                             icon = {
                                 BadgedBox(
                                     badge = {
-                                        if (offlineItems.isNotEmpty()) {
+                                        if (downloads.isNotEmpty()) {
                                             Badge(containerColor = AccentRed) {
-                                                Text("${offlineItems.size}", color = TextPrimary)
+                                                Text("${downloads.count { it.state == DownloadState.DONE }}", color = TextPrimary)
                                             }
                                         }
                                     },
@@ -224,7 +245,7 @@ fun AppScreen(
                     video = currentVideo,
                     isLoading = isLoadingStream,
                     statusMessage = statusMessage,
-                    isDownloaded = offlineItems.any { it.video.id == currentVideo.id },
+                    download = downloadOf(currentVideo),
                     isFullscreen = isFullscreen,
                     onToggleFullscreen = { isFullscreen = !isFullscreen },
                     queueVideos = activeQueue.ifEmpty { feedVideos }.filterNot { it.id == currentVideo.id },
@@ -235,25 +256,35 @@ fun AppScreen(
                         isFullscreen = false
                         showFullPlayer = false
                     },
-                    onDownload = { queueDownload(currentVideo) },
+                    onDownload = { startDownload(currentVideo) },
+                    onCancelDownload = { onCancelDownload(currentVideo.id) },
                     onAddToPlaylist = { playlistTargetVideo = currentVideo },
                     onSkipNext = { advanceQueue() },
                     onRemoveFromQueue = { id -> activeQueue = activeQueue.filterNot { it.id == id } },
                     onOpenMenu = { actionMenuVideo = it },
                     onPlayRelated = { onPlayVideo(it) },
-                    bindPlayerView = bindPlayerView,
+                    bindPlayerView = onBindPlayerView,
+                    detachPlayerView = onDetachPlayerView,
                 )
             } else if (showSearchScreen) {
                 PhoneSearchScreen(
                     results = searchResults,
                     isSearching = isSearching,
                     onBack = { showSearchScreen = false },
-                    onSearch = onSearchQuery,
+                    onSearch = { q ->
+                        // วางลิงก์/videoId = เล่นทันที ไม่งั้นจะค้างอยู่หน้าค้นหาโดยไม่มีอะไรเกิดขึ้น
+                        val directId = videoIdFromInput(q)
+                        onSearchQuery(q)
+                        if (directId != null) {
+                            showSearchScreen = false
+                            showFullPlayer = true
+                        }
+                    },
                     onPlayVideo = {
                         onPlayVideo(it)
                         showFullPlayer = true
                     },
-                    onDownload = { queueDownload(it) },
+                    onDownload = { startDownload(it) },
                 )
             } else {
                 when (bottomTab) {
@@ -277,9 +308,10 @@ fun AppScreen(
                             onPlayVideo(it)
                             showFullPlayer = true
                         },
-                        onDownload = { queueDownload(it) },
+                        onDownload = { startDownload(it) },
                         onAddToPlaylist = { playlistTargetVideo = it },
                         onOpenMenu = { actionMenuVideo = it },
+                        onOpenSettings = { showSettings = true },
                     )
                     1 -> PhoneSubscriptionsScreen(
                         channels = subscribedChannels,
@@ -325,13 +357,21 @@ fun AppScreen(
                             }
                         },
                     )
-                    3 -> PhoneOfflineScreen(
-                        items = offlineItems,
+                    3 -> PhoneLibraryScreen(
+                        section = librarySection,
+                        onSectionChange = { librarySection = it },
+                        downloads = downloads,
+                        history = history,
                         onPlay = {
                             onPlayVideo(it)
                             showFullPlayer = true
                         },
-                        onRemove = { id -> offlineItems = offlineItems.filterNot { it.video.id == id } },
+                        onCancelDownload = { onCancelDownload(it) },
+                        onRemoveDownload = { onDeleteDownload(it) },
+                        storageBytes = storageBytes,
+                        onDeleteAll = onDeleteAllDownloads,
+                        onClearHistory = onClearHistory,
+                        onDeleteHistory = onDeleteHistory,
                     )
                 }
             }
@@ -389,7 +429,18 @@ fun AppScreen(
             },
             onDownload = {
                 actionMenuVideo = null
-                queueDownload(target)
+                startDownload(target)
+            },
+        )
+    }
+
+    if (showSettings) {
+        SettingsDialog(
+            settings = settings,
+            onDismiss = { showSettings = false },
+            onConfirm = { updated ->
+                onSettingsChange(updated)
+                showSettings = false
             },
         )
     }
@@ -432,6 +483,7 @@ private fun PhoneHomeScreen(
     onDownload: (VideoItem) -> Unit,
     onAddToPlaylist: (VideoItem) -> Unit,
     onOpenMenu: (VideoItem) -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -452,6 +504,9 @@ private fun PhoneHomeScreen(
                 }
                 IconButton(onClick = onOpenSearch) {
                     Icon(Icons.Default.Search, contentDescription = "ค้นหา", tint = TextPrimary)
+                }
+                IconButton(onClick = onOpenSettings) {
+                    Icon(Icons.Default.Settings, contentDescription = "ตั้งค่า", tint = TextPrimary)
                 }
             }
         }
@@ -614,43 +669,188 @@ private fun PhoneHomeScreen(
 }
 
 @Composable
-private fun PhoneOfflineScreen(
-    items: List<OfflineItem>,
+private fun PhoneLibraryScreen(
+    section: Int,
+    onSectionChange: (Int) -> Unit,
+    downloads: List<OfflineItem>,
+    history: List<HistoryEntry>,
+    storageBytes: Long,
+    onDeleteAll: () -> Unit,
     onPlay: (VideoItem) -> Unit,
-    onRemove: (String) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onRemoveDownload: (OfflineItem) -> Unit,
+    onClearHistory: () -> Unit,
+    onDeleteHistory: (String) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Text("วิดีโอออฟไลน์", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text("เล่นได้ทันทีแม้ไม่มีอินเทอร์เน็ต", color = TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(bottom = 16.dp))
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("คลังของฉัน", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            if (section == 1 && history.isNotEmpty()) {
+                TextButton(onClick = onClearHistory) {
+                    Text("ล้างประวัติ", color = AccentRed, fontSize = 12.sp)
+                }
+            }
+        }
 
-        if (items.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("ยังไม่มีวิดีโอที่ดาวน์โหลด\nกดปุ่ม ⬇ ที่การ์ดหรือหน้าเล่นเพื่อเก็บไว้ออฟไลน์", color = TextSecondary)
+        if (section == 0 && downloads.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "ใช้พื้นที่ ${OfflineDownloader.humanSize(storageBytes)}",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                )
+                TextButton(onClick = onDeleteAll) {
+                    Text("ลบทั้งหมด", color = AccentRed, fontSize = 12.sp)
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 14.dp)) {
+            listOf("ออฟไลน์" to downloads.size, "ประวัติ" to history.size).forEachIndexed { idx, (label, count) ->
+                val selected = section == idx
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (selected) TextPrimary else BgElevated)
+                        .clickable { onSectionChange(idx) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = if (count > 0) "$label $count" else label,
+                        color = if (selected) BgBase else TextSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
+
+        if (section == 0) {
+            if (downloads.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        "ยังไม่มีวิดีโอที่ดาวน์โหลด\nกดปุ่ม ⬇ ที่การ์ดหรือหน้าเล่นเพื่อเก็บไว้ออฟไลน์",
+                        color = TextSecondary,
+                    )
+                }
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(downloads, key = { it.video.id }) { item ->
+                        val running = item.state == DownloadState.RUNNING
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(BgSurface)
+                                .clickable(enabled = item.state == DownloadState.DONE) { onPlay(item.video) }
+                                .padding(10.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                AsyncImage(
+                                    model = OfflineDownloader.thumbModel(
+                                        LocalContext.current,
+                                        item.video.id,
+                                        item.video.thumbnailUrl,
+                                    ),
+                                    contentDescription = item.video.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
+                                )
+                                Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                    Text(item.video.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+                                    Text(
+                                        text = when (item.state) {
+                                            DownloadState.RUNNING -> "กำลังดาวน์โหลด ${(item.progress * 100).toInt()}% · ${item.sizeLabel}"
+                                            DownloadState.DONE -> "${item.quality} · ${item.sizeLabel} · เล่นได้แม้ไม่มีเน็ต"
+                                            DownloadState.INTERRUPTED -> "โหลดไม่จบ — แตะ ⬇ ที่การ์ดเพื่อโหลดใหม่"
+                                            DownloadState.FAILED -> "ล้มเหลว: ${item.error ?: "ไม่ทราบสาเหตุ"}"
+                                        },
+                                        color = if (item.state == DownloadState.FAILED || item.state == DownloadState.INTERRUPTED)
+                                            Color(0xFFFFB86B) else AccentRed,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
+                                if (running) {
+                                    IconButton(onClick = { onCancelDownload(item.video.id) }) {
+                                        Icon(Icons.Default.Close, contentDescription = "ยกเลิก", tint = TextSecondary)
+                                    }
+                                } else {
+                                    IconButton(onClick = { onRemoveDownload(item) }) {
+                                        Icon(Icons.Default.DeleteOutline, contentDescription = "ลบ", tint = TextSecondary)
+                                    }
+                                }
+                            }
+                            if (running) {
+                                LinearProgressIndicator(
+                                    progress = { item.progress },
+                                    color = AccentRed,
+                                    trackColor = BgElevated,
+                                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(4.dp)),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(items, key = { it.video.id }) { item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(BgSurface)
-                            .clickable { onPlay(item.video) }
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AsyncImage(
-                            model = item.video.thumbnailUrl,
-                            contentDescription = item.video.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
-                        )
-                        Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(item.video.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
-                            Text("${item.quality} · ${item.sizeLabel}", color = AccentRed, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
-                        }
-                        IconButton(onClick = { onRemove(item.video.id) }) {
-                            Icon(Icons.Default.DeleteOutline, contentDescription = "ลบ", tint = TextSecondary)
+            if (history.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("ยังไม่มีประวัติการดู\nเปิดวิดีโอที่ชอบได้เลย", color = TextSecondary)
+                }
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(history, key = { it.video.id }) { entry ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { onPlay(entry.video) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
+                            ) {
+                                AsyncImage(
+                                    model = OfflineDownloader.historyThumbModel(
+                                        LocalContext.current,
+                                        entry.video.id,
+                                        entry.video.thumbnailUrl,
+                                    ),
+                                    contentDescription = entry.video.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                if (entry.durationMs > 0) {
+                                    LinearProgressIndicator(
+                                        progress = { entry.progress },
+                                        color = AccentRed,
+                                        trackColor = Color(0x66000000),
+                                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp),
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                Text(entry.video.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    text = if (entry.hasResume) {
+                                        "${entry.video.channel} · ดูค้างไว้ ${(entry.progress * 100).toInt()}%"
+                                    } else {
+                                        "${entry.video.channel} · ดูแล้ว"
+                                    },
+                                    color = TextSecondary,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
+                            IconButton(onClick = { onDeleteHistory(entry.video.id) }) {
+                                Icon(Icons.Default.Close, contentDescription = "ลบออกจากประวัติ", tint = TextSecondary)
+                            }
                         }
                     }
                 }
@@ -660,11 +860,72 @@ private fun PhoneOfflineScreen(
 }
 
 @Composable
+private fun SettingsDialog(
+    settings: YtnxSettings,
+    onDismiss: () -> Unit,
+    onConfirm: (YtnxSettings) -> Unit,
+) {
+    var draft by remember { mutableStateOf(settings) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BgSurface,
+        title = { Text("ตั้งค่า", color = TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SettingSwitch("เล่นวิดีโอถัดไปอัตโนมัติ", draft.autoplayNext) {
+                    draft = draft.copy(autoplayNext = it)
+                }
+                SettingSwitch("เปิดจอค้างระหว่างเล่น", draft.keepScreenOn) {
+                    draft = draft.copy(keepScreenOn = it)
+                }
+                SettingSwitch("บันทึกประวัติการดู", draft.saveHistory) {
+                    draft = draft.copy(saveHistory = it)
+                }
+                Spacer(Modifier.height(10.dp))
+                Text("คุณภาพดาวน์โหลด", color = TextSecondary, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    listOf("480p", "720p", "1080p").forEach { q ->
+                        val selected = draft.downloadQuality == q
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (selected) TextPrimary else BgElevated)
+                                .clickable { draft = draft.copy(downloadQuality = q) }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
+                            Text(q, color = if (selected) BgBase else TextSecondary, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(draft) }) { Text("บันทึก", color = AccentRed) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("ยกเลิก", color = TextSecondary) }
+        },
+    )
+}
+
+@Composable
+private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, color = TextPrimary, fontSize = 13.sp)
+        Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedThumbColor = TextPrimary, checkedTrackColor = AccentRed))
+    }
+}
+
+@Composable
 private fun PhonePlayerScreen(
     video: VideoItem,
     isLoading: Boolean,
     statusMessage: String?,
-    isDownloaded: Boolean,
+    download: OfflineItem?,
     isFullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
     queueVideos: List<VideoItem>,
@@ -673,16 +934,24 @@ private fun PhonePlayerScreen(
     onLoadRelated: (String) -> Unit,
     onBack: () -> Unit,
     onDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onSkipNext: () -> Unit,
     onRemoveFromQueue: (String) -> Unit,
     onOpenMenu: (VideoItem) -> Unit,
     onPlayRelated: (VideoItem) -> Unit,
     bindPlayerView: (PlayerView) -> Unit,
+    detachPlayerView: (PlayerView) -> Unit,
 ) {
     var detailsExpanded by remember { mutableStateOf(false) }
     var relatedTab by remember { mutableIntStateOf(0) } // 0=คิวเล่น, 1=คล้ายกัน, 2=จากช่องนี้
     val displayList = if (relatedTab == 0) queueVideos else relatedResults
+    var playerView by remember { mutableStateOf<PlayerView?>(null) }
+
+    // ถอด surface ก่อน view ถูกทำลาย กัน MediaCodec พังตอนออกจากหน้าเล่น
+    DisposableEffect(Unit) {
+        onDispose { playerView?.let(detachPlayerView) }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(BgBase)) {
         Box(
@@ -697,7 +966,7 @@ private fun PhonePlayerScreen(
                     PlayerView(ctx).apply {
                         useController = true
                         controllerShowTimeoutMs = 2500
-                    }
+                    }.also { playerView = it }
                 },
                 update = { bindPlayerView(it) },
                 modifier = Modifier.fillMaxSize(),
@@ -775,17 +1044,26 @@ private fun PhonePlayerScreen(
                         modifier = Modifier.padding(top = 4.dp),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 10.dp)) {
+                        val dl = download
+                        val running = dl?.state == DownloadState.RUNNING
+                        val done = dl?.state == DownloadState.DONE
+                        val downloadLabel = when {
+                            dl == null -> "⬇ ดาวน์โหลด"
+                            running -> "⏳ ${(dl.progress * 100).toInt()}% · ${dl.sizeLabel}"
+                            done -> "✓ ออฟไลน์แล้ว ${dl.quality}"
+                            else -> "↻ ลองดาวน์โหลดใหม่"
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (isDownloaded) BgElevated else AccentRed.copy(alpha = 0.18f))
-                                .border(1.dp, if (isDownloaded) BorderSubtle else AccentRed.copy(alpha = 0.5f), CircleShape)
-                                .clickable { onDownload() }
+                                .background(if (done) BgElevated else AccentRed.copy(alpha = 0.18f))
+                                .border(1.dp, if (done) BorderSubtle else AccentRed.copy(alpha = 0.5f), CircleShape)
+                                .clickable(enabled = !done) { if (running) onCancelDownload() else onDownload() }
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                         ) {
                             Text(
-                                text = if (isDownloaded) "✓ ออฟไลน์แล้ว" else "⬇ ดาวน์โหลด",
-                                color = if (isDownloaded) TextPrimary else Color(0xFFFF6B84),
+                                text = downloadLabel,
+                                color = if (done) TextPrimary else Color(0xFFFF6B84),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -965,6 +1243,8 @@ private fun PhoneSearchScreen(
                 onValueChange = { query = it },
                 placeholder = { Text("ค้นหาด้วยคำ หรือวางลิงก์ YouTube", color = TextSecondary, fontSize = 13.sp) },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) onSearch(query) }),
                 modifier = Modifier.weight(1f),
             )
             IconButton(onClick = { if (query.isNotBlank()) onSearch(query) }) {
@@ -1382,4 +1662,20 @@ private fun AddToPlaylistDialog(
             }
         },
     )
+}
+
+/** ดึง videoId จากข้อความที่ผู้ใช้พิมพ์ (ลิงก์ YouTube หรือ id 11 ตัว) — null = เป็นคำค้นทั่วไป */
+private fun videoIdFromInput(raw: String): String? {
+    val s = raw.trim()
+    if (s.matches(Regex("[A-Za-z0-9_-]{11}"))) return s
+    val patterns = listOf(
+        Regex("""[?&]v=([A-Za-z0-9_-]{11})"""),
+        Regex("""youtu\.be/([A-Za-z0-9_-]{11})"""),
+        Regex("""shorts/([A-Za-z0-9_-]{11})"""),
+        Regex("""embed/([A-Za-z0-9_-]{11})"""),
+    )
+    for (p in patterns) {
+        p.find(s)?.groupValues?.getOrNull(1)?.let { return it }
+    }
+    return null
 }

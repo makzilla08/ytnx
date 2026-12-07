@@ -17,11 +17,17 @@ data class CustomTab(
     val query: String,
 )
 
+enum class DownloadState { RUNNING, DONE, FAILED, INTERRUPTED }
+
 data class OfflineItem(
     val video: VideoItem,
     val quality: String,
     val sizeLabel: String,
     val progress: Float = 1f,
+    /** โฟลเดอร์ภายใน filesDir/offline — null = ยังโหลดไม่จบ */
+    val folder: String? = null,
+    val state: DownloadState = DownloadState.DONE,
+    val error: String? = null,
 )
 
 data class PlaylistItem(

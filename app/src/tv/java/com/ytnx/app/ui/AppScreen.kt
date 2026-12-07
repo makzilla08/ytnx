@@ -2,37 +2,64 @@ package com.ytnx.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.PlayerView
-import androidx.tv.material3.*
+import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import com.ytnx.app.data.HistoryEntry
+import com.ytnx.app.data.OfflineDownloader
+import com.ytnx.app.data.YtnxSettings
+import com.ytnx.app.data.YtnxStore
 import com.ytnx.app.ui.model.CustomTab
-import com.ytnx.app.ui.model.SampleCatalog
+import com.ytnx.app.ui.model.DownloadState
+import com.ytnx.app.ui.model.OfflineItem
 import com.ytnx.app.ui.model.VideoItem
 import com.ytnx.app.ui.theme.*
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+/**
+ * ทีวี UI — sidebar ซ้ายแบบ SmartTube (โฟกัส D-pad ง่าย) + กริดเนื้อหาด้านขวา
+ *
+ * หมายเหตุประสิทธิภาพ: ใช้ Box+border แทน Card ที่มีแอนิเมชัน และไม่ใช้ progress bar
+ * แบบไม่จำกัดเวลา (ตัวการทำให้ทีวีรุ่นเล็กกระตุก)
+ */
 @Composable
 fun AppScreen(
     currentVideo: VideoItem?,
@@ -45,6 +72,9 @@ fun AppScreen(
     isSearching: Boolean,
     playerRelatedResults: List<VideoItem>,
     isLoadingPlayerRelated: Boolean,
+    history: List<HistoryEntry>,
+    settings: YtnxSettings,
+    downloads: List<OfflineItem>,
     onLoadPlayerRelated: (VideoItem, String) -> Unit,
     onSelectTab: (CustomTab) -> Unit,
     onRefreshAll: (List<CustomTab>) -> Unit,
@@ -53,14 +83,31 @@ fun AppScreen(
     onPlayByIdOrUrl: (String) -> Unit,
     onTogglePlayPause: () -> Unit,
     onRegisterPlaybackEnded: (() -> Unit) -> Unit,
-    bindPlayerView: (PlayerView) -> Unit,
+    onBindPlayerView: (PlayerView) -> Unit,
+    onDetachPlayerView: (PlayerView) -> Unit,
+    onDownload: (VideoItem) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onDeleteDownload: (OfflineItem) -> Unit,
+    storageBytes: Long,
+    onDeleteAllDownloads: () -> Unit,
+    onSettingsChange: (YtnxSettings) -> Unit,
+    onClearHistory: () -> Unit,
+    onDeleteHistory: (String) -> Unit,
 ) {
-    var tabs by remember { mutableStateOf(SampleCatalog.defaultTabs) }
-    var selectedTabId by remember { mutableStateOf("all") }
+    var tabs by remember { PersistedState(YtnxStore.tabs) { YtnxStore.tabs = it } }
+    var selectedTabId by remember { PersistedState(YtnxStore.selectedTabId) { YtnxStore.selectedTabId = it } }
+    var section by remember { mutableIntStateOf(0) } // 0 = ฟีด/แท็บ, 1 = ประวัติ, 2 = ดาวน์โหลด
+    var sidebarVisible by remember { mutableStateOf(false) }
+    val sidebarFocus = remember { FocusRequester() }
+    var focusedCardIndex by remember { mutableIntStateOf(0) }
     var showPlayer by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showAddTab by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showRelatedOverlay by remember { mutableStateOf(false) }
     var activeQueue by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
+    var playerView by remember { mutableStateOf<PlayerView?>(null) }
 
     fun playWithQueue(video: VideoItem, sourceList: List<VideoItem>) {
         val idx = sourceList.indexOfFirst { it.id == video.id }
@@ -73,33 +120,64 @@ fun AppScreen(
         showPlayer = true
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(settings.autoplayNext) {
         onRegisterPlaybackEnded {
-            val next = activeQueue.firstOrNull()
-            if (next != null) {
-                activeQueue = activeQueue.drop(1)
-                onPlayVideo(next)
-            }
+            if (!settings.autoplayNext) return@onRegisterPlaybackEnded
+            val next = activeQueue.firstOrNull() ?: return@onRegisterPlaybackEnded
+            activeQueue = activeQueue.drop(1)
+            onPlayVideo(next)
         }
     }
 
-    BackHandler(enabled = showPlayer || showSearch) {
-        if (showPlayer) showPlayer = false
-        else if (showSearch) showSearch = false
+    BackHandler(enabled = showPlayer) { if (isPlaying) onTogglePlayPause(); showPlayer = false }
+    BackHandler(enabled = !showPlayer && (section != 0 || selectedTabId != "all" || showSearch)) {
+        showSearch = false
+        section = 0
+        selectedTabId = "all"
+        onRefreshAll(tabs)
     }
 
     if (showPlayer && currentVideo != null) {
-        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        DisposableEffect(Unit) {
+            onDispose { playerView?.let(onDetachPlayerView) }
+        }
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black).onKeyEvent { e ->
+            if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) {
+                if (!showRelatedOverlay && playerRelatedResults.isNotEmpty()) {
+                    showRelatedOverlay = true
+                    true
+                } else {
+                    showRelatedOverlay = false
+                    true
+                }
+            } else if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp) {
+                if (showRelatedOverlay) {
+                    showRelatedOverlay = false
+                    true
+                } else false
+            } else false
+        }) {
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         useController = true
-                        controllerShowTimeoutMs = 3000
-                    }
+                        controllerShowTimeoutMs = 4000
+                        keepScreenOn = true
+                    }.also { playerView = it }
                 },
-                update = { bindPlayerView(it) },
+                update = { onBindPlayerView(it) },
                 modifier = Modifier.fillMaxSize(),
             )
+            if (showRelatedOverlay && playerRelatedResults.isNotEmpty()) {
+                RelatedOverlay(
+                    relatedVideos = playerRelatedResults,
+                    onSelect = { video ->
+                        playWithQueue(video, playerRelatedResults)
+                        showRelatedOverlay = false
+                    },
+                    onDismiss = { showRelatedOverlay = false },
+                )
+            }
             if (isLoadingStream) {
                 Text(
                     text = statusMessage ?: "กำลังโหลด...",
@@ -107,86 +185,157 @@ fun AppScreen(
                     fontSize = 16.sp,
                     modifier = Modifier.align(Alignment.Center).background(Color(0x99000000)).padding(14.dp),
                 )
+            } else if (statusMessage?.startsWith("✗") == true) {
+                Text(
+                    text = statusMessage,
+                    color = TextPrimary,
+                    fontSize = 15.sp,
+                    modifier = Modifier.align(Alignment.Center).background(Color(0xCC000000)).padding(16.dp),
+                )
             }
         }
         return
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(BgBase).padding(horizontal = 32.dp, vertical = 22.dp)) {
-        // Top Navigation Bar (D-pad friendly)
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f),
-            ) {
-                item {
-                    Button(
-                        onClick = { showSearch = !showSearch },
-                        colors = ButtonDefaults.colors(containerColor = if (showSearch) AccentRed else BgElevated),
-                    ) {
-                        Text("🔍 ค้นหา", fontSize = 14.sp)
-                    }
-                }
-                items(tabs, key = { it.id }) { tab ->
-                    val selected = !showSearch && tab.id == selectedTabId
-                    Button(
-                        onClick = {
-                            showSearch = false
-                            selectedTabId = tab.id
-                            if (tab.id == "all") onRefreshAll(tabs) else onSelectTab(tab)
-                        },
-                        colors = ButtonDefaults.colors(
-                            containerColor = if (selected) TextPrimary else BgElevated,
-                            contentColor = if (selected) BgBase else TextPrimary,
-                        ),
-                    ) {
-                        Text(tab.label, fontSize = 14.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-                    }
-                }
-                item {
-                    Button(
-                        onClick = { showAddTab = true },
-                        colors = ButtonDefaults.colors(containerColor = BgSurface),
-                    ) {
-                        Text("+ แท็บ", fontSize = 14.sp)
-                    }
-                }
+    Row(modifier = Modifier.fillMaxSize().background(BgBase).onKeyEvent { e ->
+        if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft) {
+            if (!sidebarVisible && focusedCardIndex == 0) { sidebarVisible = true; true }
+            else if (sidebarVisible) { runCatching { sidebarFocus.requestFocus() }; true }
+            else { false }
+        } else if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight) {
+            sidebarVisible = false; false
+        } else if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) {
+            if (!showRelatedOverlay && playerRelatedResults.isNotEmpty()) {
+                showRelatedOverlay = true
+                true
+            } else {
+                showRelatedOverlay = false
+                true
             }
-            Text("ytnx TV", color = AccentRed, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 16.dp))
-        }
+        } else if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp) {
+            if (showRelatedOverlay) {
+                showRelatedOverlay = false
+                true
+            } else false
+        } else false
+    }) {
+        // Sidebar: collapsed shows only logo
+        TvSidebar(
+            tabs = tabs,
+            selectedTabId = selectedTabId,
+            section = section,
+            onSelectHome = {
+                sidebarVisible = false
+                showSearch = false
+                section = 0
+                selectedTabId = "all"
+                onRefreshAll(tabs)
+            },
+            onSelectTab = { tab ->
+                sidebarVisible = false
+                showSearch = false
+                section = 0
+                selectedTabId = tab.id
+                onSelectTab(tab)
+            },
+            onSelectHistory = {
+                sidebarVisible = false
+                showSearch = false
+                section = 1
+            },
+            onSelectDownloads = {
+                sidebarVisible = false
+                showSearch = false
+                section = 2
+            },
+            onSelectSearch = {
+                sidebarVisible = false
+                showSearch = true
+                section = 0
+            },
+            onSelectSettings = { sidebarVisible = false; showSettings = true },
+            onAddTab = { sidebarVisible = false; showAddTab = true },
+            collapsed = !sidebarVisible,
+            focusRequester = sidebarFocus,
+        )
 
-        if (showSearch) {
-            var query by remember { mutableStateOf("") }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    label = { Text("พิมพ์คำค้นหา หรือวางลิงก์ YouTube") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                )
-                Button(onClick = { if (query.isNotBlank()) onSearchQuery(query) }) {
-                    Text("ค้นหา")
+        Column(modifier = Modifier.fillMaxSize().padding(start = (if (sidebarVisible) 232.dp else 48.dp) + 8.dp, top = 20.dp, end = 32.dp, bottom = 18.dp)) {
+            Text(
+                text = when {
+                    showSearch -> "ค้นหา"
+                    section == 1 -> "ประวัติการดู"
+                    section == 2 -> "ดาวน์โหลดออฟไลน์"
+                    else -> tabs.firstOrNull { it.id == selectedTabId }?.label ?: "หน้าแรก"
+                },
+                color = TextPrimary,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
+
+            if (showSearch) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = { Text("พิมพ์คำค้นหา แล้วกดค้นหา") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TvButton("ค้นหา", primary = true) { if (searchQuery.isNotBlank()) onSearchQuery(searchQuery) }
                 }
+                if (isSearching) {
+                    Text("กำลังค้นหา…", color = TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp))
+                }
+                TvGrid(
+                    videos = searchResults,
+                    onSelect = { playWithQueue(it, searchResults) },
+                    emptyText = if (isSearching) "" else "ยังไม่มีผลลัพธ์ — พิมพ์คำแล้วกดค้นหา",
+                )
+            } else if (section == 1) {
+                val items = history.map { it.video }
+                TvGrid(
+                    videos = items,
+                    onSelect = { playWithQueue(it, items) },
+                    subtitle = { v ->
+                        val entry = history.firstOrNull { it.video.id == v.id }
+                        when {
+                            entry == null -> null
+                            entry.hasResume -> "ดูค้างไว้ ${(entry.progress * 100).toInt()}%"
+                            else -> "ดูแล้ว"
+                        }
+                    },
+                    emptyText = "ยังไม่มีประวัติการดู",
+                    actionLabel = { v -> if (history.any { it.video.id == v.id }) "ลบออกจากประวัติ" else null },
+                    onAction = { v -> onDeleteHistory(v.id) },
+                )
+            } else if (section == 2) {
+                val done = downloads.filter { it.state == DownloadState.DONE }
+                TvGrid(
+                    videos = done.map { it.video },
+                    onSelect = { playWithQueue(it, done.map { d -> d.video }) },
+                    subtitle = { v ->
+                        downloads.firstOrNull { it.video.id == v.id }?.let { "${it.quality} · ${it.sizeLabel}" }
+                    },
+                    emptyText = "ยังไม่มีวิดีโอออฟไลน์ — กดดาวน์โหลดจากมือถือก่อน",
+                    actionLabel = { "ลบไฟล์" },
+                    onAction = { v -> downloads.firstOrNull { it.video.id == v.id }?.let(onDeleteDownload) },
+                )
+            } else {
+                if (isLoadingFeed) {
+                    Text("กำลังโหลด…", color = TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp))
+                }
+                TvGrid(
+                    videos = feedVideos,
+                    onSelect = { playWithQueue(it, feedVideos) },
+                    emptyText = if (isLoadingFeed) "" else "ไม่พบคลิปในแท็บนี้ — ลองรีเฟรชหรือเปลี่ยนแท็บ",
+                    
+                )
             }
-            if (isSearching) {
-                LinearProgressIndicator(color = AccentRed, trackColor = BgElevated, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp))
-            }
-            TvVideoGrid(videos = searchResults, onSelect = { playWithQueue(it, searchResults) })
-        } else {
-            if (isLoadingFeed) {
-                LinearProgressIndicator(color = AccentRed, trackColor = BgElevated, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp))
-            }
-            TvVideoGrid(videos = feedVideos, onSelect = { playWithQueue(it, feedVideos) })
         }
     }
 
@@ -220,47 +369,336 @@ fun AppScreen(
             },
         )
     }
+
+    if (showSettings) {
+        var draft by remember { mutableStateOf(settings) }
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            containerColor = BgSurface,
+            title = { Text("ตั้งค่า", color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TvSettingSwitch("เล่นวิดีโอถัดไปอัตโนมัติ", draft.autoplayNext) {
+                        draft = draft.copy(autoplayNext = it)
+                    }
+                    TvSettingSwitch("เปิดจอค้างระหว่างเล่น", draft.keepScreenOn) {
+                        draft = draft.copy(keepScreenOn = it)
+                    }
+                    TvSettingSwitch("บันทึกประวัติการดู", draft.saveHistory) {
+                        draft = draft.copy(saveHistory = it)
+                    }
+                    if (history.isNotEmpty()) {
+                        TextButton(onClick = { onClearHistory() }) { Text("ล้างประวัติทั้งหมด", color = AccentRed) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onSettingsChange(draft)
+                    showSettings = false
+                }) { Text("บันทึก", color = AccentRed) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSettings = false }) { Text("ปิด", color = TextSecondary) }
+            },
+        )
+    }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun TvVideoGrid(videos: List<VideoItem>, onSelect: (VideoItem) -> Unit) {
+private fun TvSettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label, color = TextPrimary, fontSize = 14.sp, modifier = Modifier.padding(end = 14.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(checkedThumbColor = TextPrimary, checkedTrackColor = AccentRed),
+        )
+    }
+}
+
+@Composable
+private fun TvSidebar(
+    tabs: List<CustomTab>,
+    selectedTabId: String,
+    section: Int,
+    onSelectHome: () -> Unit,
+    onSelectTab: (CustomTab) -> Unit,
+    onSelectHistory: () -> Unit,
+    onSelectDownloads: () -> Unit,
+    onSelectSearch: () -> Unit,
+    onSelectSettings: () -> Unit,
+    onAddTab: () -> Unit,
+    collapsed: Boolean = false,
+    focusRequester: FocusRequester = remember { FocusRequester() },
+) {
+    Column(
+        modifier = Modifier
+            .focusRequester(focusRequester)
+            .width(if (collapsed) 48.dp else 232.dp)
+            .fillMaxHeight()
+            .background(BgSurface)
+            .padding(horizontal = if (collapsed) 0.dp else 14.dp, vertical = 22.dp),
+    ) {
+        if (collapsed) {
+            // Only logo
+            Text(
+                text = "ytnx",
+                color = AccentRed,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, bottom = 16.dp)
+                    .align(Alignment.CenterHorizontally),
+            )
+        } else {
+            Text(
+                text = "ytnx",
+                color = AccentRed,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 8.dp, bottom = 16.dp),
+            )
+
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                item {
+                    SidebarItem("🔍  ค้นหา", selected = false, onClick = onSelectSearch)
+                }
+                item { SidebarDivider() }
+                item {
+                    SidebarItem(
+                        label = "หน้าแรก",
+                        selected = section == 0 && selectedTabId == "all",
+                        onClick = onSelectHome,
+                    )
+                }
+                items(tabs.filterNot { it.id == "all" }, key = { it.id }) { tab ->
+                    SidebarItem(
+                        label = tab.label,
+                        selected = section == 0 && selectedTabId == tab.id,
+                        onClick = { onSelectTab(tab) },
+                    )
+                }
+                item {
+                    SidebarItem("+ แท็บใหม่", selected = false, onClick = onAddTab, dim = true)
+                }
+            }
+
+            // ส่วนท้ายตรึงไว้ — การ์ดแท็บเยอะแค่ไหนก็ยังเข้าถึงได้ด้วย D-pad
+            SidebarDivider()
+            SidebarItem("🕘  ประวัติ", selected = section == 1, onClick = onSelectHistory)
+            SidebarItem("⬇  ดาวน์โหลด", selected = section == 2, onClick = onSelectDownloads)
+            SidebarItem("⚙  ตั้งค่า", selected = false, onClick = onSelectSettings)
+        }
+    }
+}
+
+@Composable
+private fun SidebarDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp, horizontal = 6.dp)
+            .height(1.dp)
+            .background(BorderSubtle),
+    )
+}
+
+@Composable
+private fun SidebarItem(label: String, selected: Boolean, dim: Boolean = false, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val background = when {
+        focused -> BgElevated
+        selected -> BgElevated.copy(alpha = 0.65f)
+        else -> Color.Transparent
+    }
+    val textColor = when {
+        focused -> TextPrimary
+        selected -> TextPrimary
+        dim -> TextSecondary
+        else -> TextSecondary
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(background)
+            .border(
+                width = 2.dp,
+                color = if (focused) AccentRed else Color.Transparent,
+                shape = RoundedCornerShape(10.dp),
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun TvButton(label: String, primary: Boolean = false, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (primary) AccentRed else if (focused) BgElevated else BgSurface)
+            .border(2.dp, if (focused) TextPrimary else Color.Transparent, RoundedCornerShape(10.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+    ) {
+        Text(label, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun TvGrid(
+    videos: List<VideoItem>,
+    onSelect: (VideoItem) -> Unit,
+    emptyText: String = "",
+    subtitle: (VideoItem) -> String? = { null },
+    actionLabel: (VideoItem) -> String? = { null },
+    onAction: (VideoItem) -> Unit = {},
+) {
+    if (videos.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (emptyText.isNotEmpty()) Text(emptyText, color = TextSecondary, fontSize = 15.sp)
+        }
+        return
+    }
     LazyVerticalGrid(
         columns = GridCells.Fixed(4),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
         items(videos, key = { it.id }) { video ->
-            Card(
+            TvVideoCard(
+                video = video,
+                subtitle = subtitle(video),
+                actionLabel = actionLabel(video),
                 onClick = { onSelect(video) },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.background(BgElevated).padding(10.dp)) {
+                onAction = { onAction(video) },
+            )
+        }
+    }
+}
+
+
+
+
+
+
+
+
+
+@Composable
+private fun TvVideoCard(
+    video: VideoItem,
+    subtitle: String?,
+    actionLabel: String?,
+    onClick: () -> Unit,
+    onAction: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (focused) BgSurface else BgElevated)
+            .border(2.dp, if (focused) AccentRed else Color.Transparent, RoundedCornerShape(12.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(9.dp),
+    ) {
+        AsyncImage(
+            model = OfflineDownloader.thumbModel(LocalContext.current, video.id, video.thumbnailUrl),
+            contentDescription = video.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
+        )
+        Text(
+            text = video.title,
+            color = TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        Text(
+            text = subtitle ?: "${video.channel} · ${video.duration}",
+            color = TextSecondary,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        if (focused && actionLabel != null) {
+            TextButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) {
+                Text(actionLabel, color = AccentRed, fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RelatedOverlay(
+    relatedVideos: List<VideoItem>,
+    onSelect: (VideoItem) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(LocalConfiguration.current.screenHeightDp.dp / 3)
+            .background(Color(0xCC000000))
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("เนื้อหาเพิ่มเติม", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(relatedVideos.take(10), key = { it.id }) { video ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.Transparent)
+                        .padding(vertical = 4.dp, horizontal = 8.dp)
+                        .clickable { onSelect(video) }
+                        .clip(RoundedCornerShape(8.dp)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     AsyncImage(
                         model = video.thumbnailUrl,
                         contentDescription = video.title,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
+                        modifier = Modifier.size(96.dp, 54.dp).clip(RoundedCornerShape(6.dp))
                     )
-                    Text(
-                        text = video.title,
-                        color = TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                    Text(
-                        text = "${video.channel} · ${video.duration}",
-                        color = TextSecondary,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
+                    Column(modifier = Modifier.padding(start = 12.dp).weight(1f)) {
+                        Text(video.title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("${video.channel} · ${video.duration}", color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
     }
 }
+

@@ -8,7 +8,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.Locale
-import java.util.Random
 import java.util.concurrent.TimeUnit
 
 /**
@@ -44,11 +43,18 @@ class InnertubeClient(
         private const val CPN_ALPHABET =
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
+        private const val SEARCH_CACHE_MS = 5 * 60 * 1000L
+
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }
 
-    private val rnd = Random()
-    private var visitorData: String? = null
+    @Volatile private var visitorData: String? = null
+
+    /**
+     * cache ผลค้นหา 5 นาที — ลดงานเน็ต/ถอดรหัสซ้ำเมื่อสลับแท็บไปมา (ทีวีช้า)
+     * ใช้ ConcurrentHashMap เพราะตอนเปิดแอปยิง 2 คำค้นพร้อมกัน
+     */
+    private val searchCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<SearchResultItem>>>()
 
     private val hl: String = Locale.getDefault().language.ifBlank { "en" }
     private val gl: String = Locale.getDefault().country.ifBlank { "US" }
@@ -96,7 +102,7 @@ class InnertubeClient(
     }
 
     private fun randomNonce(len: Int): String = buildString(len) {
-        repeat(len) { append(CPN_ALPHABET[rnd.nextInt(CPN_ALPHABET.length)]) }
+        repeat(len) { append(CPN_ALPHABET[java.util.concurrent.ThreadLocalRandom.current().nextInt(CPN_ALPHABET.length)]) }
     }
 
     private fun post(url: String, body: JSONObject): JSONObject {
@@ -211,7 +217,11 @@ class InnertubeClient(
     fun search(query: String): List<SearchResultItem> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
-        val visitor = fetchVisitorData()
+        val cached = searchCache[q]
+        if (cached != null && System.currentTimeMillis() - cached.first < SEARCH_CACHE_MS) {
+            return cached.second
+        }
+        val visitor = visitorData ?: fetchVisitorData().also { visitorData = it }
         val context = JSONObject().put(
             "client",
             JSONObject()
@@ -227,7 +237,10 @@ class InnertubeClient(
         val json = post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", body)
         val out = mutableListOf<SearchResultItem>()
         collectVideoRenderers(json, out)
-        return out.distinctBy { it.id }.take(20)
+        val result = out.distinctBy { it.id }.take(20)
+        if (searchCache.size > 12) searchCache.clear()
+        searchCache[q] = System.currentTimeMillis() to result
+        return result
     }
 
     private fun collectVideoRenderers(node: Any?, out: MutableList<SearchResultItem>) {

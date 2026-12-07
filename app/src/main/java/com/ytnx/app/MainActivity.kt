@@ -1,24 +1,42 @@
 package com.ytnx.app
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import androidx.media3.ui.PlayerView
+import com.google.common.util.concurrent.ListenableFuture
 import com.ytnx.api.InnertubeClient
 import com.ytnx.api.YtExtractionException
+import com.ytnx.app.data.DownloadCancelled
+import com.ytnx.app.data.HistoryEntry
+import com.ytnx.app.data.OfflineDownloader
+import com.ytnx.app.data.YtnxSettings
+import com.ytnx.app.data.YtnxStore
 import com.ytnx.app.ui.AppScreen
 import com.ytnx.app.ui.model.CustomTab
+import com.ytnx.app.ui.model.DownloadState
+import com.ytnx.app.ui.model.OfflineItem
 import com.ytnx.app.ui.model.SampleCatalog
 import com.ytnx.app.ui.model.VideoItem
 import com.ytnx.app.ui.theme.YtnxTheme
-import com.ytnx.player.PlaybackEngine
+import com.ytnx.player.PlaybackService
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 @OptIn(markerClass = [UnstableApi::class])
@@ -26,12 +44,21 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val TAG = "ytnx"
+        private const val HISTORY_TICK_MS = 10_000L
+        private const val RESUME_MIN_MS = 5_000L
     }
 
     private val client by lazy { InnertubeClient() }
-    private var engine: PlaybackEngine? = null
-    private var attachedPlayerView: PlayerView? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var controller: MediaController? = null
+    private var boundView: PlayerView? = null
     private var onPlaybackEndedCallback: (() -> Unit)? = null
+    private var retriedForVideo: String? = null
+
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* ไม่ให้ก็เล่นได้ แค่ไม่มี notification */ }
 
     private var currentVideo by mutableStateOf<VideoItem?>(null)
     private var isPlaying by mutableStateOf(false)
@@ -45,9 +72,82 @@ class MainActivity : ComponentActivity() {
     private var playerRelatedResults by mutableStateOf<List<VideoItem>>(emptyList())
     private var isLoadingPlayerRelated by mutableStateOf(false)
 
+    private var history by mutableStateOf<List<HistoryEntry>>(emptyList())
+    private var settings by mutableStateOf(YtnxSettings())
+    private var downloads by mutableStateOf<List<OfflineItem>>(emptyList())
+    private var storageBytes by mutableStateOf(0L)
+
+    private val downloadJobs = HashMap<String, AtomicBoolean>()
+    private val feedCache = HashMap<String, List<VideoItem>>()
+
+    private var stallRetries = 0
+    private var pendingPlayback: (() -> Unit)? = null
+
+    /** สตรีมค้าง (buffer ค้างเกิน 15 วิ) → ต่อใหม่เอง ไม่ต้องให้ผู้ใช้กดเอง */
+    private val stallWatchdog = object : Runnable {
+        override fun run() {
+            val player = controller ?: return
+            if (player.playbackState != Player.STATE_BUFFERING) return
+            val video = currentVideo ?: return
+            if (stallRetries >= 2) {
+                statusMessage = "✗ สตรีมค้างนาน — เน็ตอาจช้า ลองใหม่อีกครั้ง"
+                isLoadingStream = false
+                return
+            }
+            stallRetries++
+            statusMessage = "สตรีมค้าง กำลังเชื่อมต่อใหม่…"
+            playVideo(video, resumeFromHistory = true)
+        }
+    }
+
+    private val historyTicker = object : Runnable {
+        override fun run() {
+            saveHistorySnapshot()
+            mainHandler.postDelayed(this, HISTORY_TICK_MS)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        loadHomeAlgorithmFeed(SampleCatalog.defaultTabs)
+        YtnxStore.init(this)
+        if (packageName.endsWith(".tv")) {
+            // กันทีวีเข้า screensaver แล้วจอดำระหว่างดู/เลือกคลิป
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                // ถ้าจอทีวีหลับอยู่ (เช่นเปิดแอปผ่านการค้นหาเสียง) ให้ตื่นขึ้นมาทันที
+                setTurnScreenOn(true)
+            }
+        }
+        thread(name = "yt-offline-cleanup") {
+            runCatching { OfflineDownloader.cleanupOrphans(this) }
+        }
+        settings = YtnxStore.settings
+        history = YtnxStore.history
+        downloads = YtnxStore.downloads.mapNotNull { item ->
+            if (OfflineDownloader.isDownloaded(this, item.video.id)) {
+                item.copy(state = DownloadState.DONE, progress = 1f, error = null)
+            } else if (item.state == DownloadState.INTERRUPTED) {
+                item
+            } else {
+                null
+            }
+        }
+        // รายการที่โหลดค้าง: เก็บไว้ให้เห็น + กดโหลดใหม่ได้ แทนที่จะหายเงียบ ๆ
+        YtnxStore.downloads = downloads
+        storageBytes = OfflineDownloader.totalBytes(this)
+        // เปิดแอปใหม่: ให้มินิเพลเยอร์ถือคลิปล่าสุดไว้ กดเล่นแล้วไปต่อจากตำแหน่งเดิม
+        if (currentVideo == null) currentVideo = history.firstOrNull()?.video
+
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val granted = ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+        connectPlayer()
+
+        loadHomeAlgorithmFeed(YtnxStore.tabs)
+        mainHandler.postDelayed(historyTicker, HISTORY_TICK_MS)
+
         setContent {
             YtnxTheme {
                 AppScreen(
@@ -61,9 +161,12 @@ class MainActivity : ComponentActivity() {
                     isSearching = isSearching,
                     playerRelatedResults = playerRelatedResults,
                     isLoadingPlayerRelated = isLoadingPlayerRelated,
+                    history = history,
+                    settings = settings,
+                    downloads = downloads,
                     onLoadPlayerRelated = { video, mode -> loadPlayerRelated(video, mode) },
                     onSelectTab = { tab -> loadTabFeed(tab) },
-                    onRefreshAll = { tabs -> loadHomeAlgorithmFeed(tabs) },
+                    onRefreshAll = { tabs -> loadHomeAlgorithmFeed(tabs, force = true) },
                     onSearchQuery = { query -> performSearch(query) },
                     onPlayVideo = { video -> playVideo(video) },
                     onPlayByIdOrUrl = { raw ->
@@ -84,51 +187,199 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onTogglePlayPause = {
-                        val eng = engine ?: return@AppScreen
-                        if (isPlaying) {
-                            eng.player.pause()
-                            isPlaying = false
+                        val c = controller ?: return@AppScreen
+                        if (c.currentMediaItem == null) {
+                            currentVideo?.let { playVideo(it, resumeFromHistory = true) }
+                        } else if (c.isPlaying) {
+                            c.pause()
                         } else {
-                            eng.player.play()
-                            isPlaying = true
+                            c.play()
                         }
+                        saveHistorySnapshot()
                     },
                     onRegisterPlaybackEnded = { cb -> onPlaybackEndedCallback = cb },
-                    bindPlayerView = { view ->
-                        if (attachedPlayerView !== view) {
-                            attachedPlayerView = view
-                            view.player = engine?.player
+                    onBindPlayerView = { view -> bindPlayerView(view) },
+                    onDetachPlayerView = { view -> detachPlayerView(view) },
+                    onDownload = { video -> startDownload(video) },
+                    onCancelDownload = { id ->
+                        downloadJobs[id]?.set(true)
+                    },
+                    onDeleteDownload = { item ->
+                        OfflineDownloader.delete(this, item.video.id)
+                        downloads = downloads.filterNot { it.video.id == item.video.id }
+                        YtnxStore.downloads = downloads
+                        storageBytes = OfflineDownloader.totalBytes(this)
+                    },
+                    storageBytes = storageBytes,
+                    onDeleteAllDownloads = {
+                        downloads.filter { it.state != DownloadState.RUNNING }.forEach {
+                            OfflineDownloader.delete(this, it.video.id)
                         }
+                        downloads = downloads.filter { it.state == DownloadState.RUNNING }
+                        YtnxStore.downloads = downloads
+                        storageBytes = OfflineDownloader.totalBytes(this)
+                    },
+                    onSettingsChange = { updated ->
+                        settings = updated
+                        YtnxStore.settings = updated
+                        boundView?.keepScreenOn = updated.keepScreenOn
+                    },
+                    onClearHistory = {
+                        history = emptyList()
+                        YtnxStore.clearHistory()
+                    },
+                    onDeleteHistory = { videoId ->
+                        history = history.filterNot { it.video.id == videoId }
+                        YtnxStore.history = history
                     },
                 )
             }
         }
     }
 
-    private fun loadHomeAlgorithmFeed(tabs: List<CustomTab>) {
-        isLoadingFeed = true
+    // ---------------- player (MediaSessionService) ----------------
+
+    private fun connectPlayer() {
+        val token = SessionToken(this, android.content.ComponentName(this, PlaybackService::class.java))
+        val future = MediaController.Builder(this, token).buildAsync()
+        controllerFuture = future
+        future.addListener({
+            val c = runCatching { future.get() }.getOrNull() ?: return@addListener
+            controller = c
+            c.addListener(playerListener)
+            boundView?.player = c
+            isPlaying = c.isPlaying
+            if (c.currentMediaItem != null) {
+                val id = c.currentMediaItem?.mediaId ?: ""
+                if (id.isNotBlank()) {
+                    currentVideo = history.firstOrNull { it.video.id == id }?.video
+                        ?: currentVideo
+                }
+            }
+            c.playWhenReady = c.playWhenReady
+            pendingPlayback?.invoke()
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private val playerListener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            when (playbackState) {
+                Player.STATE_READY -> isLoadingStream = false
+                Player.STATE_ENDED -> {
+                    isPlaying = false
+                    saveHistorySnapshot()
+                    onPlaybackEndedCallback?.invoke()
+                }
+            }
+        }
+
+        override fun onIsPlayingChanged(playing: Boolean) {
+            isPlaying = playing
+            if (!playing) saveHistorySnapshot()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            Log.e(TAG, "player error: ${error.errorCodeName}", error)
+            val video = currentVideo ?: return
+            if (retriedForVideo != video.id) {
+                retriedForVideo = video.id
+                statusMessage = "สตรีมสะดุด กำลังเชื่อมต่อใหม่…"
+                mainHandler.postDelayed({ playVideo(video, resumeFromHistory = true) }, 1200)
+            } else {
+                isPlaying = false
+                isLoadingStream = false
+                statusMessage = "✗ เล่นไม่ได้: ${error.errorCodeName}"
+            }
+        }
+    }
+
+    private fun bindPlayerView(view: PlayerView) {
+        boundView = view
+        view.keepScreenOn = settings.keepScreenOn
+        val player = controller ?: return
+        if (view.player !== player) view.player = player
+    }
+
+    /**
+     * ถอด surface ก่อน view ถูกทำลาย — กัน MediaCodec บนบางเครื่องพังตอนสลับจอ
+     * (อาการ: IllegalStateException "index N is not owned by client")
+     */
+    private fun detachPlayerView(view: PlayerView) {
+        if (boundView === view) boundView = null
+        if (view.player != null) view.player = null
+    }
+
+    // ---------------- history ----------------
+
+    private fun saveHistorySnapshot() {
+        if (!settings.saveHistory) return
+        val video = currentVideo ?: return
+        val player = controller ?: return
+        if (video.id.isBlank()) return
+        val position = player.currentPosition.coerceAtLeast(0)
+        val duration = player.duration.takeIf { it > 0 } ?: 0L
+        if (position < 1_000 && duration == 0L) return
+        val entry = HistoryEntry(
+            video = video,
+            watchedAt = System.currentTimeMillis(),
+            positionMs = position,
+            durationMs = duration,
+        )
+        history = (listOf(entry) + history.filterNot { it.video.id == video.id }).take(200)
+        YtnxStore.recordHistory(video, position, duration)
+        // เก็บรูปปกไว้ด้วย เพื่อให้รายการประวัติยังดูรู้เรื่องตอนไม่มีเน็ต
+        if (!OfflineDownloader.historyThumbFile(this, video.id).isFile) {
+            thread(name = "yt-thumb") {
+                runCatching {
+                    OfflineDownloader.cacheHistoryThumb(this, video.id, video.thumbnailUrl)
+                }
+            }
+        }
+    }
+
+    private fun resumePositionFor(videoId: String): Long {
+        if (!settings.saveHistory) return 0L
+        val entry = history.firstOrNull { it.video.id == videoId } ?: return 0L
+        return if (entry.hasResume) entry.positionMs else 0L
+    }
+
+    // ---------------- feed ----------------
+
+    private fun loadHomeAlgorithmFeed(tabs: List<CustomTab>, force: Boolean = false) {
+        val cacheKey = "home:" + tabs.joinToString(",") { it.id }
+        if (!force) {
+            feedCache[cacheKey]?.let {
+                feedVideos = it
+                isLoadingFeed = false
+                return
+            }
+            // แคชบนดิสก์: เปิดแอปแล้วเห็นเนื้อหาทันที ส่วนเครือข่ายตามมาทีหลัง
+            val diskCached = YtnxStore.readFeedCache(cacheKey)
+            if (diskCached.isNotEmpty()) {
+                feedCache[cacheKey] = diskCached
+                feedVideos = diskCached
+                isLoadingFeed = false
+            }
+        }
+        isLoadingFeed = feedVideos.isEmpty()
         thread(name = "yt-home-algo") {
             try {
                 val queries = (listOf("ข่าววันนี้ ล่าสุด") + tabs.mapNotNull {
                     it.query.takeIf { q -> q.isNotBlank() }
-                }).distinct().take(4)
+                }).distinct().take(2)
 
+                // ยิง 2 คำค้นพร้อมกัน — ครึ่งเวลาของการโหลดทีละคำ (ทีวีรู้สึกเร็วขึ้นชัด)
                 val buckets = queries.map { q ->
-                    runCatching {
-                        client.search(q).map {
-                            VideoItem(
-                                id = it.id,
-                                title = it.title,
-                                channel = it.channel,
-                                meta = it.meta,
-                                duration = it.duration,
-                                thumbnailUrl = it.thumbnailUrl,
-                            )
-                        }
-                    }.getOrDefault(emptyList())
+                    java.util.concurrent.CompletableFuture.supplyAsync {
+                        runCatching {
+                            client.search(q).map { it.toVideoItem() }
+                        }.getOrDefault(emptyList())
+                    }
+                }.map { future ->
+                    runCatching { future.get(25, java.util.concurrent.TimeUnit.SECONDS) }
+                        .getOrDefault(emptyList())
                 }
 
-                // Interleave results from news + custom interest tabs
                 val mixed = mutableListOf<VideoItem>()
                 val maxLen = buckets.maxOfOrNull { it.size } ?: 0
                 for (i in 0 until maxLen) {
@@ -137,6 +388,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val finalFeed = mixed.distinctBy { it.id }.take(24)
+                feedCache[cacheKey] = finalFeed
+                YtnxStore.writeFeedCache(cacheKey, finalFeed)
                 runOnUiThread {
                     if (finalFeed.isNotEmpty()) feedVideos = finalFeed
                     isLoadingFeed = false
@@ -150,23 +403,28 @@ class MainActivity : ComponentActivity() {
 
     private fun loadTabFeed(tab: CustomTab) {
         if (tab.query.isBlank()) {
-            loadHomeAlgorithmFeed(SampleCatalog.defaultTabs)
+            loadHomeAlgorithmFeed(YtnxStore.tabs)
             return
         }
-        isLoadingFeed = true
+        val cacheKey = "tab:${tab.id}"
+        feedCache[cacheKey]?.let {
+            feedVideos = it
+            isLoadingFeed = false
+            return
+        }
+        val diskCached = YtnxStore.readFeedCache(cacheKey)
+        if (diskCached.isNotEmpty()) {
+            feedCache[cacheKey] = diskCached
+            feedVideos = diskCached
+            isLoadingFeed = false
+        } else {
+            isLoadingFeed = true
+        }
         thread(name = "yt-tab-feed") {
             try {
-                val items = client.search(tab.query).map {
-                    VideoItem(
-                        id = it.id,
-                        title = it.title,
-                        channel = it.channel,
-                        meta = it.meta,
-                        duration = it.duration,
-                        thumbnailUrl = it.thumbnailUrl,
-                        tabId = tab.id,
-                    )
-                }
+                val items = client.search(tab.query).map { it.toVideoItem(tab.id) }
+                feedCache[cacheKey] = items
+                YtnxStore.writeFeedCache(cacheKey, items)
                 runOnUiThread {
                     if (items.isNotEmpty()) feedVideos = items
                     isLoadingFeed = false
@@ -186,16 +444,7 @@ class MainActivity : ComponentActivity() {
             try {
                 val items = client.search(q)
                     .filterNot { it.id == video.id }
-                    .map {
-                        VideoItem(
-                            id = it.id,
-                            title = it.title,
-                            channel = it.channel,
-                            meta = it.meta,
-                            duration = it.duration,
-                            thumbnailUrl = it.thumbnailUrl,
-                        )
-                    }
+                    .map { it.toVideoItem() }
                 runOnUiThread {
                     playerRelatedResults = items
                     isLoadingPlayerRelated = false
@@ -227,16 +476,7 @@ class MainActivity : ComponentActivity() {
         isSearching = true
         thread(name = "yt-search") {
             try {
-                val items = client.search(q).map {
-                    VideoItem(
-                        id = it.id,
-                        title = it.title,
-                        channel = it.channel,
-                        meta = it.meta,
-                        duration = it.duration,
-                        thumbnailUrl = it.thumbnailUrl,
-                    )
-                }
+                val items = client.search(q).map { it.toVideoItem() }
                 runOnUiThread {
                     searchResults = items
                     isSearching = false
@@ -248,43 +488,43 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun playVideo(video: VideoItem) {
+    // ---------------- playback ----------------
+
+    private fun playVideo(video: VideoItem, resumeFromHistory: Boolean = true) {
         currentVideo = video
         isLoadingStream = true
         statusMessage = "กำลังเชื่อมต่อสตรีม..."
+        if (retriedForVideo != video.id) retriedForVideo = null
 
         thread(name = "yt-fetch") {
             try {
+                val local = OfflineDownloader.masterFile(this, video.id)
+                if (local.isFile) {
+                    val uri = local.toURI().toString()
+                    runOnUiThread {
+                        val resume = if (resumeFromHistory) resumePositionFor(video.id) else 0L
+                        startPlayback(video, uri, isHls = true, label = "ออฟไลน์", resumeMs = resume)
+                    }
+                    return@thread
+                }
+
                 val result = client.fetch(video.id)
                 val playable = result.bestPlayable()
                     ?: throw YtExtractionException("ไม่มีสตรีมเล่นได้")
-
+                val merged = video.copy(
+                    title = result.title.ifBlank { video.title },
+                    channel = result.author.ifBlank { video.channel },
+                )
                 runOnUiThread {
-                    currentVideo = video.copy(
-                        title = result.title,
-                        channel = result.author,
+                    currentVideo = merged
+                    val resume = if (resumeFromHistory) resumePositionFor(video.id) else 0L
+                    startPlayback(
+                        merged,
+                        playable.first,
+                        isHls = playable.third,
+                        label = if (playable.third) "HLS" else playable.second,
+                        resumeMs = resume,
                     )
-                    statusMessage = "${result.author} · ${if (playable.third) "HLS" else playable.second}"
-                    val eng = engine ?: PlaybackEngine(this).also { newEng ->
-                        newEng.player.addListener(
-                            object : Player.Listener {
-                                override fun onPlaybackStateChanged(playbackState: Int) {
-                                    if (playbackState == Player.STATE_ENDED) {
-                                        onPlaybackEndedCallback?.invoke()
-                                    }
-                                }
-                            },
-                        )
-                        engine = newEng
-                    }
-                    attachedPlayerView?.let { it.player = eng.player }
-                    if (playable.third) {
-                        eng.playHls(playable.first)
-                    } else {
-                        eng.playProgressive(playable.first, playable.second)
-                    }
-                    isPlaying = true
-                    isLoadingStream = false
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "fetch failed", e)
@@ -295,6 +535,148 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun startPlayback(video: VideoItem, uri: String, isHls: Boolean, label: String, resumeMs: Long) {
+        val c = controller
+        if (c == null) {
+            pendingPlayback = { startPlayback(video, uri, isHls, label, resumeMs) }
+            return
+        }
+        pendingPlayback = null
+        boundView?.player = c
+        val item = MediaItem.Builder()
+            .setUri(uri)
+            .setMediaId(video.id)
+            .apply { if (isHls) setMimeType(MimeTypes.APPLICATION_M3U8) }
+            .build()
+        c.setMediaItem(item)
+        c.prepare()
+        if (resumeMs > RESUME_MIN_MS) {
+            c.seekTo(resumeMs)
+            statusMessage = "$label · ดูต่อจาก ${formatTime(resumeMs)}"
+        } else {
+            statusMessage = "$label · ${video.channel}"
+        }
+        c.play()
+        isPlaying = true
+        isLoadingStream = false
+        saveHistorySnapshot()
+    }
+
+    private fun formatTime(ms: Long): String {
+        val totalSec = ms / 1000
+        val h = totalSec / 3600
+        val m = (totalSec % 3600) / 60
+        val s = totalSec % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+    }
+
+    // ---------------- downloads ----------------
+
+    private fun startDownload(video: VideoItem) {
+        if (downloads.any { it.video.id == video.id && it.state != DownloadState.FAILED && it.state != DownloadState.INTERRUPTED }) return
+        val cancel = AtomicBoolean(false)
+        downloadJobs[video.id] = cancel
+        downloads = listOf(
+            OfflineItem(
+                video = video,
+                quality = settings.downloadQuality,
+                sizeLabel = "0 MB",
+                progress = 0f,
+                folder = video.id,
+                state = DownloadState.RUNNING,
+            ),
+        ) + downloads.filterNot { it.video.id == video.id }
+        YtnxStore.downloads = downloads
+
+        thread(name = "yt-download-${video.id}") {
+            try {
+                val result = client.fetch(video.id)
+                val hls = result.hlsUrl
+                    ?: throw YtExtractionException("วิดีโอนี้ไม่มีสตรีม HLS ให้ดาวน์โหลด")
+                val merged = video.copy(
+                    title = result.title.ifBlank { video.title },
+                    channel = result.author.ifBlank { video.channel },
+                )
+                var lastUpdate = 0L
+                val dl = OfflineDownloader.download(
+                    context = this,
+                    video = merged,
+                    hlsUrl = hls,
+                    maxWidth = when (settings.downloadQuality) {
+                        "480p" -> 854
+                        "1080p" -> 1920
+                        else -> 1280
+                    },
+                    cancelled = cancel,
+                ) { progress, text ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastUpdate > 300 || progress >= 1f) {
+                        lastUpdate = now
+                        runOnUiThread {
+                            downloads = downloads.map {
+                                if (it.video.id == video.id) {
+                                    it.copy(progress = progress, sizeLabel = text, video = merged)
+                                } else it
+                            }
+                            YtnxStore.downloads = downloads
+                        }
+                    }
+                }
+                runOnUiThread {
+                    downloads = downloads.map {
+                        if (it.video.id == video.id) {
+                            it.copy(
+                                video = merged,
+                                quality = dl.quality,
+                                sizeLabel = OfflineDownloader.humanSize(dl.bytes),
+                                progress = 1f,
+                                folder = dl.folder,
+                                state = DownloadState.DONE,
+                                error = null,
+                            )
+                        } else it
+                    }
+                    YtnxStore.downloads = downloads
+                    storageBytes = OfflineDownloader.totalBytes(this)
+                }
+            } catch (e: DownloadCancelled) {
+                runOnUiThread {
+                    OfflineDownloader.delete(this, video.id)
+                    downloads = downloads.filterNot { it.video.id == video.id }
+                    YtnxStore.downloads = downloads
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "download failed", e)
+                runOnUiThread {
+                    downloads = downloads.map {
+                        if (it.video.id == video.id) {
+                            it.copy(
+                                state = DownloadState.FAILED,
+                                error = e.message ?: e::class.java.simpleName,
+                            )
+                        } else it
+                    }
+                    OfflineDownloader.delete(this, video.id)
+                    YtnxStore.downloads = downloads
+                }
+            } finally {
+                downloadJobs.remove(video.id)
+            }
+        }
+    }
+
+    // ---------------- misc ----------------
+
+    private fun InnertubeClient.SearchResultItem.toVideoItem(tabId: String = "all") = VideoItem(
+        id = id,
+        title = title,
+        channel = channel,
+        meta = meta,
+        duration = duration,
+        thumbnailUrl = thumbnailUrl,
+        tabId = tabId,
+    )
 
     private fun extractVideoId(raw: String): String? {
         val s = raw.trim()
@@ -313,15 +695,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        saveHistorySnapshot()
+        // ทีวี: หยุดเล่นเมื่อออกจากแอป/เปลี่ยนหน้า (ไม่เล่นเบื้องหลัง)
+        // มือถือ: ปล่อยให้ service เล่นเบื้องหลังต่อ
         if (packageName.endsWith(".tv")) {
-            engine?.player?.pause()
-            isPlaying = false
+            runCatching {
+                controller?.pause()
+                isPlaying = false
+            }
         }
     }
 
     override fun onDestroy() {
-        engine?.release()
-        engine = null
+        mainHandler.removeCallbacks(historyTicker)
+        controller?.removeListener(playerListener)
+        controllerFuture?.let { runCatching { MediaController.releaseFuture(it) } }
+        controller = null
+        controllerFuture = null
         super.onDestroy()
     }
 }
