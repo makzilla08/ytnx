@@ -44,6 +44,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import com.ytnx.api.VideoComment
 import com.ytnx.app.data.HistoryEntry
 import com.ytnx.app.data.OfflineDownloader
 import com.ytnx.app.data.YtnxSettings
@@ -72,10 +73,18 @@ fun AppScreen(
     isSearching: Boolean,
     playerRelatedResults: List<VideoItem>,
     isLoadingPlayerRelated: Boolean,
+    comments: List<VideoComment>,
+    isLoadingComments: Boolean,
+    commentsError: String?,
+    commentsHeader: String?,
+    hasMoreComments: Boolean,
     history: List<HistoryEntry>,
     settings: YtnxSettings,
     downloads: List<OfflineItem>,
     onLoadPlayerRelated: (VideoItem, String) -> Unit,
+    onLoadComments: (String) -> Unit,
+    onLoadMoreComments: () -> Unit,
+    onRetryComments: () -> Unit,
     onSelectTab: (CustomTab) -> Unit,
     onRefreshAll: (List<CustomTab>) -> Unit,
     onSearchQuery: (String) -> Unit,

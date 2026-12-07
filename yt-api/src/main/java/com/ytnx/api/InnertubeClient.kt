@@ -31,6 +31,7 @@ class InnertubeClient(
     companion object {
         private const val PLAYER_URL = "https://youtubei.googleapis.com/youtubei/v1/player"
         private const val VISITOR_ID_URL = "https://www.youtube.com/youtubei/v1/visitor_id"
+        private const val NEXT_URL = "https://www.youtube.com/youtubei/v1/next"
         private const val PRETTY_PRINT = "prettyPrint=false"
 
         private const val CLIENT_NAME = "VISIONOS"
@@ -221,18 +222,8 @@ class InnertubeClient(
         if (cached != null && System.currentTimeMillis() - cached.first < SEARCH_CACHE_MS) {
             return cached.second
         }
-        val visitor = visitorData ?: fetchVisitorData().also { visitorData = it }
-        val context = JSONObject().put(
-            "client",
-            JSONObject()
-                .put("clientName", "WEB")
-                .put("clientVersion", "2.20241126.01.00")
-                .put("hl", "th")
-                .put("gl", "TH")
-                .put("visitorData", visitor),
-        )
         val body = JSONObject()
-            .put("context", context)
+            .put("context", webContext())
             .put("query", q)
         val json = post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", body)
         val out = mutableListOf<SearchResultItem>()
@@ -241,6 +232,64 @@ class InnertubeClient(
         if (searchCache.size > 12) searchCache.clear()
         searchCache[q] = System.currentTimeMillis() to result
         return result
+    }
+
+    // ---------------- ความคิดเห็น ----------------
+
+    /**
+     * โหลดความคิดเห็นของวิดีโอ — continuation = null คือหน้าแรก
+     *
+     * หน้าแรกต้องยิง `next` ด้วย videoId ก่อนเพื่อเอา token ของ panel ความคิดเห็น
+     * แล้วยิง `next` ด้วย continuation อีกครั้ง (YouTube ไม่ส่งตัวความคิดเห็นมาในรอบแรก)
+     */
+    fun comments(videoId: String, continuation: String? = null): CommentsResult {
+        return try {
+            val context = webContext()
+            if (continuation != null) {
+                val json = post(
+                    "$NEXT_URL?$PRETTY_PRINT",
+                    JSONObject().put("context", context).put("continuation", continuation),
+                )
+                CommentParser.parse(json)
+            } else {
+                val bootstrap = post(
+                    "$NEXT_URL?$PRETTY_PRINT",
+                    JSONObject().put("context", context).put("videoId", videoId),
+                )
+                val panel = CommentParser.findPanel(bootstrap)
+                    ?: return if (CommentParser.commentsDisabled(bootstrap)) {
+                        CommentsResult.Disabled
+                    } else {
+                        CommentsResult.Unavailable
+                    }
+                val token = CommentParser.panelToken(panel) ?: return CommentsResult.Unavailable
+                val json = post(
+                    "$NEXT_URL?$PRETTY_PRINT",
+                    JSONObject().put("context", context).put("continuation", token),
+                )
+                CommentParser.parse(json)
+            }
+        } catch (e: IOException) {
+            CommentsResult.Failure
+        } catch (e: YtExtractionException) {
+            CommentsResult.Failure
+        } catch (e: org.json.JSONException) {
+            CommentsResult.Failure
+        }
+    }
+
+    /** context แบบ WEB — ใช้กับ search/comments (搜索引擎และคอมเมนต์ไม่รับ VISIONOS) */
+    private fun webContext(): JSONObject {
+        val visitor = visitorData ?: fetchVisitorData().also { visitorData = it }
+        return JSONObject().put(
+            "client",
+            JSONObject()
+                .put("clientName", "WEB")
+                .put("clientVersion", "2.20241126.01.00")
+                .put("hl", hl)
+                .put("gl", gl)
+                .put("visitorData", visitor),
+        )
     }
 
     private fun collectVideoRenderers(node: Any?, out: MutableList<SearchResultItem>) {

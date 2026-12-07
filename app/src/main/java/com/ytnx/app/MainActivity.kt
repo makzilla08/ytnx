@@ -22,6 +22,8 @@ import androidx.media3.session.SessionToken
 import androidx.media3.ui.PlayerView
 import com.google.common.util.concurrent.ListenableFuture
 import com.ytnx.api.InnertubeClient
+import com.ytnx.api.CommentsResult
+import com.ytnx.api.VideoComment
 import com.ytnx.api.YtExtractionException
 import com.ytnx.app.data.DownloadCancelled
 import com.ytnx.app.data.HistoryEntry
@@ -71,6 +73,16 @@ class MainActivity : ComponentActivity() {
     private var isSearching by mutableStateOf(false)
     private var playerRelatedResults by mutableStateOf<List<VideoItem>>(emptyList())
     private var isLoadingPlayerRelated by mutableStateOf(false)
+
+    // ความคิดเห็นใต้ตัวเล่น
+    private var comments by mutableStateOf<List<VideoComment>>(emptyList())
+    private var isLoadingComments by mutableStateOf(false)
+    private var commentsError by mutableStateOf<String?>(null)
+    private var commentsHeader by mutableStateOf<String?>(null)
+    private var hasMoreComments by mutableStateOf(false)
+    private var commentsVideoId: String? = null
+    private var commentsNextToken: String? = null
+    private var commentsRequestId = 0
 
     private var history by mutableStateOf<List<HistoryEntry>>(emptyList())
     private var settings by mutableStateOf(YtnxSettings())
@@ -161,6 +173,14 @@ class MainActivity : ComponentActivity() {
                     isSearching = isSearching,
                     playerRelatedResults = playerRelatedResults,
                     isLoadingPlayerRelated = isLoadingPlayerRelated,
+                    comments = comments,
+                    isLoadingComments = isLoadingComments,
+                    commentsError = commentsError,
+                    commentsHeader = commentsHeader,
+                    hasMoreComments = hasMoreComments,
+                    onLoadComments = { videoId -> loadComments(videoId) },
+                    onLoadMoreComments = { currentVideo?.id?.let { loadMoreComments(it) } },
+                    onRetryComments = { currentVideo?.id?.let { loadComments(it, force = true) } },
                     history = history,
                     settings = settings,
                     downloads = downloads,
@@ -456,6 +476,77 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // ---------------- ความคิดเห็น ----------------
+
+    /** โหลดหน้าแรกของความคิดเห็น (ถ้าโหลดของคลิปนี้ไว้แล้วจะไม่ยิงซ้ำ) */
+    private fun loadComments(videoId: String, force: Boolean = false) {
+        if (videoId.isBlank() || isLoadingComments) return
+        if (!force && commentsVideoId == videoId && comments.isNotEmpty()) return
+        val requestId = ++commentsRequestId
+        commentsVideoId = videoId
+        commentsNextToken = null
+        hasMoreComments = false
+        commentsError = null
+        isLoadingComments = true
+        if (force) comments = emptyList()
+        thread(name = "yt-comments-$videoId") {
+            val result = runCatching { client.comments(videoId) }
+                .getOrElse { CommentsResult.Failure }
+            runOnUiThread {
+                if (requestId != commentsRequestId || commentsVideoId != videoId) return@runOnUiThread
+                isLoadingComments = false
+                when (result) {
+                    is CommentsResult.Page -> {
+                        comments = result.value.comments
+                        commentsNextToken = result.value.next
+                        hasMoreComments = result.value.next != null
+                        commentsHeader = result.value.headerLabel
+                        commentsError = null
+                    }
+                    CommentsResult.Disabled -> {
+                        comments = emptyList()
+                        commentsHeader = null
+                        commentsError = "เจ้าของวิดีโอปิดความคิดเห็นไว้"
+                    }
+                    CommentsResult.Unavailable -> {
+                        comments = emptyList()
+                        commentsHeader = null
+                        commentsError = "วิดีโอนี้ไม่มีความคิดเห็นให้แสดง"
+                    }
+                    CommentsResult.Failure -> {
+                        commentsError = "โหลดความคิดเห็นไม่สำเร็จ — ตรวจเน็ตแล้วลองใหม่"
+                    }
+                }
+            }
+        }
+    }
+
+    /** โหลดความคิดเห็นหน้าถัดไปต่อท้าย */
+    private fun loadMoreComments(videoId: String) {
+        val token = commentsNextToken ?: return
+        if (videoId.isBlank() || isLoadingComments || commentsVideoId != videoId) return
+        val requestId = commentsRequestId
+        isLoadingComments = true
+        thread(name = "yt-comments-more-$videoId") {
+            val result = runCatching { client.comments(videoId, token) }
+                .getOrElse { CommentsResult.Failure }
+            runOnUiThread {
+                if (requestId != commentsRequestId || commentsVideoId != videoId) return@runOnUiThread
+                isLoadingComments = false
+                when (result) {
+                    is CommentsResult.Page -> {
+                        val seen = comments.mapTo(HashSet()) { it.id }
+                        comments = comments + result.value.comments.filterNot { it.id in seen }
+                        commentsNextToken = result.value.next
+                        hasMoreComments = result.value.next != null
+                        commentsError = null
+                    }
+                    else -> commentsError = "โหลดความคิดเห็นเพิ่มไม่สำเร็จ"
+                }
+            }
+        }
+    }
+
     private fun performSearch(query: String) {
         val q = query.trim()
         if (q.isEmpty()) return
@@ -495,6 +586,17 @@ class MainActivity : ComponentActivity() {
         isLoadingStream = true
         statusMessage = "กำลังเชื่อมต่อสตรีม..."
         if (retriedForVideo != video.id) retriedForVideo = null
+        // คลิปใหม่ = ความคิดเห็นชุดใหม่ (ล้างของเก่า กันโชว์ผิดคลิป)
+        if (commentsVideoId != video.id) {
+            commentsRequestId++
+            commentsVideoId = null
+            comments = emptyList()
+            commentsError = null
+            commentsHeader = null
+            commentsNextToken = null
+            hasMoreComments = false
+            isLoadingComments = false
+        }
 
         thread(name = "yt-fetch") {
             try {

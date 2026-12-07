@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import com.ytnx.api.VideoComment
 import com.ytnx.app.data.HistoryEntry
 import com.ytnx.app.data.OfflineDownloader
 import com.ytnx.app.data.YtnxSettings
@@ -58,10 +59,18 @@ fun AppScreen(
     isSearching: Boolean,
     playerRelatedResults: List<VideoItem>,
     isLoadingPlayerRelated: Boolean,
+    comments: List<VideoComment>,
+    isLoadingComments: Boolean,
+    commentsError: String?,
+    commentsHeader: String?,
+    hasMoreComments: Boolean,
     history: List<HistoryEntry>,
     settings: YtnxSettings,
     downloads: List<OfflineItem>,
     onLoadPlayerRelated: (VideoItem, String) -> Unit,
+    onLoadComments: (String) -> Unit,
+    onLoadMoreComments: () -> Unit,
+    onRetryComments: () -> Unit,
     onSelectTab: (CustomTab) -> Unit,
     onRefreshAll: (List<CustomTab>) -> Unit,
     onSearchQuery: (String) -> Unit,
@@ -252,6 +261,14 @@ fun AppScreen(
                     relatedResults = playerRelatedResults,
                     isLoadingRelated = isLoadingPlayerRelated,
                     onLoadRelated = { mode -> onLoadPlayerRelated(currentVideo, mode) },
+                    comments = comments,
+                    isLoadingComments = isLoadingComments,
+                    commentsError = commentsError,
+                    commentsHeader = commentsHeader,
+                    hasMoreComments = hasMoreComments,
+                    onLoadComments = { onLoadComments(currentVideo.id) },
+                    onLoadMoreComments = onLoadMoreComments,
+                    onRetryComments = onRetryComments,
                     onBack = {
                         isFullscreen = false
                         showFullPlayer = false
@@ -932,6 +949,14 @@ private fun PhonePlayerScreen(
     relatedResults: List<VideoItem>,
     isLoadingRelated: Boolean,
     onLoadRelated: (String) -> Unit,
+    comments: List<VideoComment>,
+    isLoadingComments: Boolean,
+    commentsError: String?,
+    commentsHeader: String?,
+    hasMoreComments: Boolean,
+    onLoadComments: () -> Unit,
+    onLoadMoreComments: () -> Unit,
+    onRetryComments: () -> Unit,
     onBack: () -> Unit,
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
@@ -944,9 +969,14 @@ private fun PhonePlayerScreen(
     detachPlayerView: (PlayerView) -> Unit,
 ) {
     var detailsExpanded by remember { mutableStateOf(false) }
-    var relatedTab by remember { mutableIntStateOf(0) } // 0=คิวเล่น, 1=คล้ายกัน, 2=จากช่องนี้
+    var relatedTab by remember { mutableIntStateOf(0) } // 0=คิวเล่น, 1=คล้ายกัน, 2=จากช่องนี้, 3=ความคิดเห็น
     val displayList = if (relatedTab == 0) queueVideos else relatedResults
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
+
+    // เปิดแท็บความคิดเห็นแล้วค่อยโหลด (ไม่กินเน็ตถ้าไม่ดู)
+    LaunchedEffect(video.id, relatedTab) {
+        if (relatedTab == 3) onLoadComments()
+    }
 
     // ถอด surface ก่อน view ถูกทำลาย กัน MediaCodec พังตอนออกจากหน้าเล่น
     DisposableEffect(Unit) {
@@ -1087,14 +1117,14 @@ private fun PhonePlayerScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("คิวเล่น", "คล้ายกัน", "จากช่องนี้").forEachIndexed { idx, label ->
+                    Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf("คิวเล่น", "คล้ายกัน", "ช่องนี้", "คอมเมนต์").forEachIndexed { idx, label ->
                             val selected = relatedTab == idx
                             Box(
                                 modifier = Modifier
+                                    .weight(1f)
                                     .clip(CircleShape)
                                     .background(if (selected) TextPrimary else BgElevated)
                                     .clickable {
@@ -1102,13 +1132,15 @@ private fun PhonePlayerScreen(
                                         if (idx == 1) onLoadRelated("similar")
                                         if (idx == 2) onLoadRelated("channel")
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = label,
                                     color = if (selected) BgBase else TextSecondary,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
                                 )
                             }
                         }
@@ -1120,35 +1152,172 @@ private fun PhonePlayerScreen(
                     }
                 }
 
-                if (relatedTab != 0 && isLoadingRelated) {
-                    LinearProgressIndicator(
-                        color = AccentRed,
-                        trackColor = BgElevated,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                if (relatedTab == 3) {
+                    CommentsList(
+                        comments = comments,
+                        isLoading = isLoadingComments,
+                        error = commentsError,
+                        headerLabel = commentsHeader,
+                        hasMore = hasMoreComments,
+                        onLoadMore = onLoadMoreComments,
+                        onRetry = onRetryComments,
+                        modifier = Modifier.weight(1f),
                     )
-                }
+                } else {
+                    if (relatedTab != 0 && isLoadingRelated) {
+                        LinearProgressIndicator(
+                            color = AccentRed,
+                            trackColor = BgElevated,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        )
+                    }
 
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
-                    items(displayList, key = { it.id }) { next ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { onPlayRelated(next) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AsyncImage(
-                                model = next.thumbnailUrl,
-                                contentDescription = next.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.width(116.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
-                            )
-                            Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                                Text(next.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(next.channel, color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
-                            }
-                            IconButton(onClick = { onOpenMenu(next) }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "ตัวเลือก", tint = TextSecondary)
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+                        items(displayList, key = { it.id }) { next ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable { onPlayRelated(next) },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AsyncImage(
+                                    model = next.thumbnailUrl,
+                                    contentDescription = next.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.width(116.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
+                                )
+                                Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                    Text(next.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(next.channel, color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+                                }
+                                IconButton(onClick = { onOpenMenu(next) }) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "ตัวเลือก", tint = TextSecondary)
+                                }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommentsList(
+    comments: List<VideoComment>,
+    isLoading: Boolean,
+    error: String?,
+    headerLabel: String?,
+    hasMore: Boolean,
+    onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when {
+        comments.isEmpty() && isLoading -> Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = AccentRed, modifier = Modifier.size(28.dp))
+        }
+
+        comments.isEmpty() -> Column(
+            modifier = modifier.fillMaxWidth().padding(vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = error ?: "ยังไม่มีความคิดเห็น",
+                color = TextSecondary,
+                fontSize = 13.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+            if (error != null) {
+                TextButton(onClick = onRetry) { Text("ลองใหม่", color = AccentRed, fontSize = 13.sp) }
+            }
+        }
+
+        else -> LazyColumn(modifier = modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            item {
+                Text(
+                    text = headerLabel?.takeIf { it.isNotBlank() } ?: "${comments.size} ความคิดเห็น",
+                    color = TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
+            }
+            items(comments, key = { it.id }) { comment ->
+                CommentRow(comment)
+            }
+            item {
+                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    when {
+                        isLoading -> CircularProgressIndicator(color = AccentRed, modifier = Modifier.size(22.dp))
+                        hasMore -> TextButton(onClick = onLoadMore) {
+                            Text("ดูความคิดเห็นเพิ่มเติม", color = AccentRed, fontSize = 13.sp)
+                        }
+                        else -> Text("แสดงความคิดเห็นครบแล้ว", color = TextSecondary, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommentRow(comment: VideoComment) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        if (comment.avatarUrl.isNotBlank()) {
+            AsyncImage(
+                model = comment.avatarUrl,
+                contentDescription = comment.author,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(32.dp).clip(CircleShape).background(BgElevated),
+            )
+        } else {
+            Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(BgElevated))
+        }
+        Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = comment.author,
+                    color = TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (comment.publishedLabel.isNotBlank()) {
+                    Text(
+                        text = " · ${comment.publishedLabel}",
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Text(
+                text = comment.text,
+                color = TextPrimary,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                modifier = Modifier.padding(top = 3.dp),
+            )
+            if (comment.likeLabel.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 5.dp),
+                ) {
+                    Icon(
+                        Icons.Default.ThumbUp,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = comment.likeLabel,
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(start = 4.dp),
+                    )
                 }
             }
         }

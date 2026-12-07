@@ -22,4 +22,8 @@ android {
 
 dependencies {
     api("com.squareup.okhttp3:okhttp:4.12.0")
+
+    testImplementation("junit:junit:4.13.2")
+    // Android มี org.json ในตัว แต่ unit test บน JVM ต้องใช้ตัวจริงจาก Maven
+    testImplementation("org.json:json:20240303")
 }

@@ -62,3 +62,12 @@
 - ดาวน์โหลด: persist สถานะ RUNNING/INTERRUPTED + `DownloadState.INTERRUPTED`, หน้าคลังโชว์ "ใช้พื้นที่ X" + ปุ่ม "ลบทั้งหมด"; ไฟล์อยู่ `filesDir/offline` (internal, ลบเมื่อถอนแอป)
 - ตรวจบน Infinix X6532: เล่น → HOME → `am kill` → media_session ยัง PLAYING; ปัดจาก recents แล้วยังเล่น; APK 0.3-m1 (versionCode 3) build + ติดตั้งผ่าน
 - หมายเหตุพื้นที่: YTNx เก่า `com.chue.ytnx` ยังกิน 8.4 GB ที่ `/sdcard/Android/data/com.chue.ytnx/files/media` (25 คลิป) — ยังไม่ได้ลบ
+
+## อัปเดต 7 ธ.ค. 2026 — 0.4-m1: แท็บความคิดเห็นใต้ตัวเล่น
+- `yt-api/.../Comments.kt` — `InnertubeClient.comments(videoId, continuation)` ผ่าน `next` (WEB client): รอบแรกเอา token จาก `engagementPanels[targetId=engagement-panel-comments-section]` แล้วยิง `next` ด้วย continuation
+- YouTube ส่งคอมเมนต์แบบ entity แล้ว → อ่าน `frameworkUpdates.entityBatchUpdate.mutations[].payload.commentEntityPayload` (content/author/publishedTime/likeCountNotliked) + token หน้าถัดไปจาก `reloadContinuationItemsCommand.continuationItems[].continuationItemRenderer` (รองรับ `commentRenderer` แบบเก่าด้วย)
+- UI: แท็บที่ 4 "คอมเมนต์" ใต้ตัวเล่น (คิวเล่น/คล้ายกัน/ช่องนี้/คอมเมนต์) — avatar, ชื่อ, เวลา, ข้อความ, ไลก์, ปุ่ม "ดูความคิดเห็นเพิ่มเติม", ข้อความเมื่อปิดคอมเมนต์/วิดีโอไม่มีความคิดเห็น
+- โหลดเมื่อเลือกแท็บเท่านั้น + กันยิงซ้ำคลิปเดิม (`commentsVideoId`), เปลี่ยนคลิป = ล้างของเก่าอัตโนมัติ
+- ทดสอบ: `:yt-api:testDebugUnitTest` (fixture จาก response จริง + live 2 หน้า + คลิปปิดคอมเมนต์) ผ่าน; ทดสอบ UI บน emulator `t35` (720x1560) — โหลด 20 คอมเมนต์, กดโหลดเพิ่มได้, เปลี่ยนคลิปแล้วรีเฟรชถูก
+- TV: รับพารามิเตอร์คอมเมนต์แล้วแต่ยังไม่แสดงผล (ตัวเล่น TV เป็น fullscreen + overlay คล้ายกัน) — งานถัดไป
+- หมายเหตุ: ต้องมี `testImplementation("org.json:json:20240303")` ใน yt-api ไม่งั้น unit test เจอ org.json stub ของ Android
