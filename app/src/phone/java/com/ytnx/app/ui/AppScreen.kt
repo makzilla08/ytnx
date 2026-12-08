@@ -77,6 +77,7 @@ fun AppScreen(
     onPlayVideo: (VideoItem) -> Unit,
     onPlayByIdOrUrl: (String) -> Unit,
     onTogglePlayPause: () -> Unit,
+    onEnsurePlayback: () -> Unit,
     onRegisterPlaybackEnded: (() -> Unit) -> Unit,
     onBindPlayerView: (PlayerView) -> Unit,
     onDetachPlayerView: (PlayerView) -> Unit,
@@ -169,7 +170,7 @@ fun AppScreen(
                         MiniPlayerBar(
                             video = currentVideo,
                             isPlaying = isPlaying,
-                            onClick = { showFullPlayer = true },
+                            onClick = { onEnsurePlayback(); showFullPlayer = true },
                             onTogglePlay = onTogglePlayPause,
                         )
                     }

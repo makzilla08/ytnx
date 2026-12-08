@@ -91,6 +91,7 @@ fun AppScreen(
     onPlayVideo: (VideoItem) -> Unit,
     onPlayByIdOrUrl: (String) -> Unit,
     onTogglePlayPause: () -> Unit,
+    onEnsurePlayback: () -> Unit,
     onRegisterPlaybackEnded: (() -> Unit) -> Unit,
     onBindPlayerView: (PlayerView) -> Unit,
     onDetachPlayerView: (PlayerView) -> Unit,

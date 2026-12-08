@@ -217,6 +217,12 @@ class MainActivity : ComponentActivity() {
                         }
                         saveHistorySnapshot()
                     },
+                    onEnsurePlayback = {
+                        // เปิดแอปใหม่แล้วกดมินิเพลเยอร์: player ยังไม่มี media → เริ่มเล่นคลิปล่าสุดต่อจากเดิม
+                        if (controller?.currentMediaItem == null) {
+                            currentVideo?.let { playVideo(it, resumeFromHistory = true) }
+                        }
+                    },
                     onRegisterPlaybackEnded = { cb -> onPlaybackEndedCallback = cb },
                     onBindPlayerView = { view -> bindPlayerView(view) },
                     onDetachPlayerView = { view -> detachPlayerView(view) },
