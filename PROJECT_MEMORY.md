@@ -71,3 +71,14 @@
 - ทดสอบ: `:yt-api:testDebugUnitTest` (fixture จาก response จริง + live 2 หน้า + คลิปปิดคอมเมนต์) ผ่าน; ทดสอบ UI บน emulator `t35` (720x1560) — โหลด 20 คอมเมนต์, กดโหลดเพิ่มได้, เปลี่ยนคลิปแล้วรีเฟรชถูก
 - TV: รับพารามิเตอร์คอมเมนต์แล้วแต่ยังไม่แสดงผล (ตัวเล่น TV เป็น fullscreen + overlay คล้ายกัน) — งานถัดไป
 - หมายเหตุ: ต้องมี `testImplementation("org.json:json:20240303")` ใน yt-api ไม่งั้น unit test เจอ org.json stub ของ Android
+
+## อัปเดต 9 ธ.ค. 2026 — 0.4-m1 ขึ้นมือถือจริง + release v0.4-m1
+- ติดตั้ง `app-phone-debug.apk` (versionCode 4) บน Infinix X6532 ผ่าน adb USB — ทดสอบ: หน้าแรก, ค้นหา "lofi", เล่น HLS, แท็บคอมเมนต์ (8 รายการ + "แสดงความคิดเห็นครบแล้ว"), เพลย์ลิสต์, คลัง (ออฟไลน์ 6 / ประวัติ 31 / 1.6 GB), เล่นเบื้องหลัง (HOME แล้ว media_session ยัง PLAYING + notification)
+- แก้บั๊ก: เปิดแอปใหม่ → แตะมินิเพลเยอร์ → full player จอดำ เพราะ player ยังไม่มี media (currentVideo มาจาก history) — เพิ่ม `onEnsurePlayback` ใน MainActivity เรียก `playVideo(resumeFromHistory = true)` เมื่อ `controller.currentMediaItem == null`; ส่ง callback ผ่าน AppScreen ทั้ง phone/tv · commit `c3615dd`
+- Release: https://github.com/makzilla08/ytnx/releases/tag/v0.4-m1 — assets `app-phone-debug.apk` + `app-tv-debug.apk`
+- หมายเหตุ: แท็บ "คิวเล่น" เมื่อ activeQueue ว่างจะ fallback เป็น `feedVideos` (ตั้งแต่ M1) — ยังไม่ได้เปลี่ยน · TV ยังไม่แสดงคอมเมนต์
+
+## อัปเดต 9 ธ.ค. 2026 — แท็บความสนใจ: dialog "จัดการ" เลื่อนได้ + มี scrollbar
+- อาการ: มือถือมีแท็บความสนใจ 14 แท็บ → dialog "จัดการแท็บความสนใจ" ล้นจอ แต่เลื่อนไม่ได้ (Column เปล่าใน AlertDialog) แท็บท้าย ๆ เข้าไม่ถึง
+- แก้: ครอบ `verticalScroll` + `heightIn(max = 420.dp)` และวาด scrollbar บาง 3dp ด้านขวา (`Modifier.verticalScrollBar`, drawWithContent) แสดงเฉพาะเมื่อเนื้อหายาวเกินกรอบ
+- ทดสอบบน Infinix X6532 จริง: 14 แท็บ — เห็น scrollbar, ปัดเลื่อนถึงแท็บสุดท้าย "ตัวเทพุตบอล" ได้ (ไม่แตะข้อมูลแท็บของผู้ใช้)

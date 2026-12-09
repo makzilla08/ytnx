@@ -2,9 +2,12 @@ package com.ytnx.app.ui
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -18,6 +21,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -1471,47 +1478,61 @@ private fun ManageTabsDialog(
         containerColor = BgSurface,
         title = { Text("จัดการแท็บความสนใจ", color = TextPrimary) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                tabs.forEachIndexed { index, tab ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(BgElevated)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(tab.label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            if (tab.query.isNotBlank()) {
-                                Text(tab.query, color = TextSecondary, fontSize = 11.sp)
+            val scrollState = rememberScrollState()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScrollBar(scrollState),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState)
+                        .padding(end = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    tabs.forEachIndexed { index, tab ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(BgElevated)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(tab.label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                if (tab.query.isNotBlank()) {
+                                    Text(tab.query, color = TextSecondary, fontSize = 11.sp)
+                                }
                             }
-                        }
-                        if (index > 1) {
-                            IconButton(onClick = {
-                                val mutable = tabs.toMutableList()
-                                val item = mutable.removeAt(index)
-                                mutable.add(index - 1, item)
-                                onUpdateTabs(mutable)
-                            }) {
-                                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "ขึ้น", tint = TextPrimary)
+                            if (index > 1) {
+                                IconButton(onClick = {
+                                    val mutable = tabs.toMutableList()
+                                    val item = mutable.removeAt(index)
+                                    mutable.add(index - 1, item)
+                                    onUpdateTabs(mutable)
+                                }) {
+                                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "ขึ้น", tint = TextPrimary)
+                                }
                             }
-                        }
-                        if (index > 0 && index < tabs.lastIndex) {
-                            IconButton(onClick = {
-                                val mutable = tabs.toMutableList()
-                                val item = mutable.removeAt(index)
-                                mutable.add(index + 1, item)
-                                onUpdateTabs(mutable)
-                            }) {
-                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "ลง", tint = TextPrimary)
+                            if (index > 0 && index < tabs.lastIndex) {
+                                IconButton(onClick = {
+                                    val mutable = tabs.toMutableList()
+                                    val item = mutable.removeAt(index)
+                                    mutable.add(index + 1, item)
+                                    onUpdateTabs(mutable)
+                                }) {
+                                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "ลง", tint = TextPrimary)
+                                }
                             }
-                        }
-                        if (tab.id != "all") {
-                            IconButton(onClick = {
-                                onUpdateTabs(tabs.filterNot { it.id == tab.id })
-                            }) {
-                                Icon(Icons.Default.Close, contentDescription = "ลบ", tint = AccentRed)
+                            if (tab.id != "all") {
+                                IconButton(onClick = {
+                                    onUpdateTabs(tabs.filterNot { it.id == tab.id })
+                                }) {
+                                    Icon(Icons.Default.Close, contentDescription = "ลบ", tint = AccentRed)
+                                }
                             }
                         }
                     }
@@ -1521,6 +1542,24 @@ private fun ManageTabsDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("เสร็จสิ้น", color = AccentRed) }
         },
+    )
+}
+
+/** วาดแถบเลื่อนแนวตั้งแบบบางด้านขวา — แสดงเฉพาะเมื่อเนื้อหายาวเกินกรอบที่มองเห็น */
+private fun Modifier.verticalScrollBar(scrollState: ScrollState): Modifier = drawWithContent {
+    drawContent()
+    if (scrollState.maxValue <= 0) return@drawWithContent
+    val viewport = scrollState.viewportSize.toFloat()
+    val content = viewport + scrollState.maxValue
+    if (content <= 0f) return@drawWithContent
+    val thumbHeight = size.height * (viewport / content).coerceIn(0.08f, 1f)
+    val progress = (scrollState.value.toFloat() / scrollState.maxValue).coerceIn(0f, 1f)
+    val barWidth = 3.dp.toPx()
+    drawRoundRect(
+        color = TextSecondary.copy(alpha = 0.55f),
+        topLeft = Offset(size.width - barWidth, (size.height - thumbHeight) * progress),
+        size = Size(barWidth, thumbHeight),
+        cornerRadius = CornerRadius(barWidth / 2f),
     )
 }
 
