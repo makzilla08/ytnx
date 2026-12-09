@@ -242,14 +242,25 @@ object YtnxStore {
 
     // ---------- แคชฟีดบนดิสก์ (เปิดแอปแล้วเห็นเนื้อหาทันที ไม่ต้องรอเน็ต) ----------
 
+    /** แคชฟีดพร้อมเวลาที่บันทึก — savedAt=0 คือแคชรุ่นเก่าที่ไม่มีเวลา (ถือว่าเก่าแล้ว) */
+    data class FeedCache(val savedAt: Long, val videos: List<VideoItem>)
+
     private fun feedCacheDir(): java.io.File? =
         appContext?.let { java.io.File(it.filesDir, "feed_cache") }
 
-    fun readFeedCache(key: String): List<VideoItem> = runCatching {
+    fun readFeedCache(key: String): FeedCache = runCatching {
         val file = java.io.File(feedCacheDir(), "feed_" + key.hashCode() + ".json")
-        if (!file.isFile) return emptyList()
-        parseArray(file.readText()) { videoFromJson(it) }
-    }.getOrDefault(emptyList())
+        if (!file.isFile) return FeedCache(0L, emptyList())
+        when (val root = org.json.JSONTokener(file.readText()).nextValue()) {
+            is JSONObject -> FeedCache(
+                savedAt = root.optLong("at", 0L),
+                videos = parseArray(root.optJSONArray("items")?.toString()) { videoFromJson(it) },
+            )
+            // แคชรุ่น 0.4-m1 เก็บเป็น array ล้วน ไม่มีเวลา → ต้องรีเฟรช
+            is JSONArray -> FeedCache(0L, parseArray(root.toString()) { videoFromJson(it) })
+            else -> FeedCache(0L, emptyList())
+        }
+    }.getOrDefault(FeedCache(0L, emptyList()))
 
     fun writeFeedCache(key: String, videos: List<VideoItem>) {
         runCatching {
@@ -258,7 +269,10 @@ object YtnxStore {
             val file = java.io.File(dir, "feed_" + key.hashCode() + ".json")
             // เขียนไฟล์ชั่วคราวแล้ว rename — กันอ่านไฟล์ครึ่ง ๆ หลัง process ตายกลางคัน
             val tmp = java.io.File(dir, file.name + ".tmp")
-            tmp.writeText(toJson(videos.take(30)) { videoToJson(it) })
+            val payload = JSONObject()
+                .put("at", System.currentTimeMillis())
+                .put("items", JSONArray().apply { videos.take(30).forEach { put(videoToJson(it)) } })
+            tmp.writeText(payload.toString())
             if (file.exists()) file.delete()
             tmp.renameTo(file)
         }

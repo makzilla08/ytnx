@@ -48,6 +48,12 @@ class MainActivity : ComponentActivity() {
         private const val TAG = "ytnx"
         private const val HISTORY_TICK_MS = 10_000L
         private const val RESUME_MIN_MS = 5_000L
+
+        /** ฟีดเก่ากว่านี้ = ดึงใหม่เมื่อถูกเรียก (สลับแท็บ/กลับเข้าแอป) */
+        private const val FEED_TTL_MS = 30 * 60 * 1000L
+
+        /** หน้าแรกหมุนทีละ 3 แท็บต่อการรีเฟรช — เนื้อหาไม่ซ้ำเดิมทุกครั้ง */
+        private const val HOME_TABS_PER_REFRESH = 3
     }
 
     private val client by lazy { InnertubeClient() }
@@ -90,7 +96,13 @@ class MainActivity : ComponentActivity() {
     private var storageBytes by mutableStateOf(0L)
 
     private val downloadJobs = HashMap<String, AtomicBoolean>()
-    private val feedCache = HashMap<String, List<VideoItem>>()
+
+    private data class FeedEntry(val savedAt: Long, val videos: List<VideoItem>)
+
+    private val feedCache = java.util.concurrent.ConcurrentHashMap<String, FeedEntry>()
+    private var homeRotation = 0
+    private var feedRequestId = 0
+    private var firstResume = true
 
     private var stallRetries = 0
     private var pendingPlayback: (() -> Unit)? = null
@@ -186,6 +198,7 @@ class MainActivity : ComponentActivity() {
                     downloads = downloads,
                     onLoadPlayerRelated = { video, mode -> loadPlayerRelated(video, mode) },
                     onSelectTab = { tab -> loadTabFeed(tab) },
+                    onRefreshTab = { tab -> loadTabFeed(tab, force = true) },
                     onRefreshAll = { tabs -> loadHomeAlgorithmFeed(tabs, force = true) },
                     onSearchQuery = { query -> performSearch(query) },
                     onPlayVideo = { video -> playVideo(video) },
@@ -371,34 +384,47 @@ class MainActivity : ComponentActivity() {
 
     // ---------------- feed ----------------
 
+    private fun isFresh(entry: FeedEntry): Boolean =
+        System.currentTimeMillis() - entry.savedAt < FEED_TTL_MS
+
     private fun loadHomeAlgorithmFeed(tabs: List<CustomTab>, force: Boolean = false) {
+        val requestId = ++feedRequestId
         val cacheKey = "home:" + tabs.joinToString(",") { it.id }
-        if (!force) {
-            feedCache[cacheKey]?.let {
-                feedVideos = it
-                isLoadingFeed = false
-                return
-            }
-            // แคชบนดิสก์: เปิดแอปแล้วเห็นเนื้อหาทันที ส่วนเครือข่ายตามมาทีหลัง
-            val diskCached = YtnxStore.readFeedCache(cacheKey)
-            if (diskCached.isNotEmpty()) {
-                feedCache[cacheKey] = diskCached
-                feedVideos = diskCached
-                isLoadingFeed = false
-            }
+        val cached = feedCache[cacheKey]
+        if (!force && cached != null && isFresh(cached)) {
+            feedVideos = cached.videos
+            isLoadingFeed = false
+            return
         }
-        isLoadingFeed = feedVideos.isEmpty()
+
+        // โชว์ของเดิมทันที (ถ้ามี) แล้วดึงใหม่เบื้องหลัง — เปิดแอปไม่ต้องรอเน็ต
+        val disk = if (cached == null) YtnxStore.readFeedCache(cacheKey) else null
+        val shown = cached?.videos ?: disk?.videos.orEmpty()
+        if (shown.isNotEmpty()) {
+            if (cached == null) feedCache[cacheKey] = FeedEntry(disk?.savedAt ?: 0L, shown)
+            feedVideos = shown
+            isLoadingFeed = false
+        } else {
+            isLoadingFeed = true
+        }
+
+        // หมุนคำค้นทีละ 3 แท็บ: รีเฟรชครั้งถัดไปได้แท็บชุดใหม่ ไม่ใช่ข่าว+เพลงซ้ำตลอด
+        val tabQueries = tabs.mapNotNull { it.query.trim().takeIf(String::isNotEmpty) }.distinct()
+        val queries = if (tabQueries.isEmpty()) {
+            listOf("ข่าววันนี้ ล่าสุด")
+        } else {
+            (0 until minOf(HOME_TABS_PER_REFRESH, tabQueries.size))
+                .map { tabQueries[(homeRotation + it) % tabQueries.size] }
+        }
+        if (tabQueries.isNotEmpty()) homeRotation = (homeRotation + 1) % tabQueries.size
+
         thread(name = "yt-home-algo") {
             try {
-                val queries = (listOf("ข่าววันนี้ ล่าสุด") + tabs.mapNotNull {
-                    it.query.takeIf { q -> q.isNotBlank() }
-                }).distinct().take(2)
-
-                // ยิง 2 คำค้นพร้อมกัน — ครึ่งเวลาของการโหลดทีละคำ (ทีวีรู้สึกเร็วขึ้นชัด)
+                // ยิงพร้อมกัน — ครึ่งเวลาของการโหลดทีละคำ (ทีวีรู้สึกเร็วขึ้นชัด)
                 val buckets = queries.map { q ->
                     java.util.concurrent.CompletableFuture.supplyAsync {
                         runCatching {
-                            client.search(q).map { it.toVideoItem() }
+                            client.search(q, sortByDate = true, useCache = false).map { it.toVideoItem() }
                         }.getOrDefault(emptyList())
                     }
                 }.map { future ->
@@ -414,50 +440,64 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val finalFeed = mixed.distinctBy { it.id }.take(24)
-                feedCache[cacheKey] = finalFeed
-                YtnxStore.writeFeedCache(cacheKey, finalFeed)
+                if (finalFeed.isNotEmpty()) {
+                    feedCache[cacheKey] = FeedEntry(System.currentTimeMillis(), finalFeed)
+                    YtnxStore.writeFeedCache(cacheKey, finalFeed)
+                }
                 runOnUiThread {
+                    if (requestId != feedRequestId) return@runOnUiThread
                     if (finalFeed.isNotEmpty()) feedVideos = finalFeed
                     isLoadingFeed = false
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "home algo failed", e)
-                runOnUiThread { isLoadingFeed = false }
+                runOnUiThread {
+                    if (requestId == feedRequestId) isLoadingFeed = false
+                }
             }
         }
     }
 
-    private fun loadTabFeed(tab: CustomTab) {
+    private fun loadTabFeed(tab: CustomTab, force: Boolean = false) {
         if (tab.query.isBlank()) {
-            loadHomeAlgorithmFeed(YtnxStore.tabs)
+            loadHomeAlgorithmFeed(YtnxStore.tabs, force)
             return
         }
+        val requestId = ++feedRequestId
         val cacheKey = "tab:${tab.id}"
-        feedCache[cacheKey]?.let {
-            feedVideos = it
+        val cached = feedCache[cacheKey]
+        if (!force && cached != null && isFresh(cached)) {
+            feedVideos = cached.videos
             isLoadingFeed = false
             return
         }
-        val diskCached = YtnxStore.readFeedCache(cacheKey)
-        if (diskCached.isNotEmpty()) {
-            feedCache[cacheKey] = diskCached
-            feedVideos = diskCached
+        val disk = if (cached == null) YtnxStore.readFeedCache(cacheKey) else null
+        val shown = cached?.videos ?: disk?.videos.orEmpty()
+        if (shown.isNotEmpty()) {
+            if (cached == null) feedCache[cacheKey] = FeedEntry(disk?.savedAt ?: 0L, shown)
+            feedVideos = shown
             isLoadingFeed = false
         } else {
             isLoadingFeed = true
         }
         thread(name = "yt-tab-feed") {
             try {
-                val items = client.search(tab.query).map { it.toVideoItem(tab.id) }
-                feedCache[cacheKey] = items
-                YtnxStore.writeFeedCache(cacheKey, items)
+                val items = client.search(tab.query, sortByDate = true, useCache = false)
+                    .map { it.toVideoItem(tab.id) }
+                if (items.isNotEmpty()) {
+                    feedCache[cacheKey] = FeedEntry(System.currentTimeMillis(), items)
+                    YtnxStore.writeFeedCache(cacheKey, items)
+                }
                 runOnUiThread {
+                    if (requestId != feedRequestId) return@runOnUiThread
                     if (items.isNotEmpty()) feedVideos = items
                     isLoadingFeed = false
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "tab feed failed", e)
-                runOnUiThread { isLoadingFeed = false }
+                runOnUiThread {
+                    if (requestId == feedRequestId) isLoadingFeed = false
+                }
             }
         }
     }
@@ -799,6 +839,17 @@ class MainActivity : ComponentActivity() {
             p.find(s)?.groupValues?.getOrNull(1)?.let { return it }
         }
         return null
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // กลับเข้าแอปหลังพักไว้นาน: แคชเกิน TTL จะดึงใหม่ให้เอง (แคชยังสด = ไม่ยิงเน็ต)
+        if (firstResume) {
+            firstResume = false
+            return
+        }
+        val tab = YtnxStore.tabs.firstOrNull { it.id == YtnxStore.selectedTabId }
+        if (tab == null || tab.query.isBlank()) loadHomeAlgorithmFeed(YtnxStore.tabs) else loadTabFeed(tab)
     }
 
     override fun onStop() {

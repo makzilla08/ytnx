@@ -86,6 +86,7 @@ fun AppScreen(
     onLoadMoreComments: () -> Unit,
     onRetryComments: () -> Unit,
     onSelectTab: (CustomTab) -> Unit,
+    onRefreshTab: (CustomTab) -> Unit,
     onRefreshAll: (List<CustomTab>) -> Unit,
     onSearchQuery: (String) -> Unit,
     onPlayVideo: (VideoItem) -> Unit,

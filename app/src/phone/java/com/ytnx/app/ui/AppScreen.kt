@@ -79,6 +79,7 @@ fun AppScreen(
     onLoadMoreComments: () -> Unit,
     onRetryComments: () -> Unit,
     onSelectTab: (CustomTab) -> Unit,
+    onRefreshTab: (CustomTab) -> Unit,
     onRefreshAll: (List<CustomTab>) -> Unit,
     onSearchQuery: (String) -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
@@ -323,7 +324,7 @@ fun AppScreen(
                             if (tab.id == "all") onRefreshAll(tabs) else onSelectTab(tab)
                         },
                         onRefresh = {
-                            if (selectedTab.id == "all") onRefreshAll(tabs) else onSelectTab(selectedTab)
+                            if (selectedTab.id == "all") onRefreshAll(tabs) else onRefreshTab(selectedTab)
                         },
                         onAddTab = { showAddTabDialog = true },
                         onManageTabs = { showManageTabsDialog = true },

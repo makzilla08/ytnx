@@ -46,6 +46,13 @@ class InnertubeClient(
 
         private const val SEARCH_CACHE_MS = 5 * 60 * 1000L
 
+        /**
+         * พารามิเตอร์ search "เรียงตามวันที่อัปโหลด + ชนิดวิดีโอ"
+         * (protobuf: sortBy=2, type=1) — วัดจริงแล้วได้คลิปใหม่สุดก่อน
+         * ต่างจาก relevance ที่ดันคลิปยอดวิวสูงหลายเดือน/ปีขึ้นก่อน
+         */
+        private const val SP_NEWEST_FIRST = "CAISBAgCEAE="
+
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }
 
@@ -215,22 +222,32 @@ class InnertubeClient(
         val thumbnailUrl: String,
     )
 
-    fun search(query: String): List<SearchResultItem> {
+    /**
+     * ค้นหา YouTube
+     *
+     * @param sortByDate true = เรียงจากใหม่สุด (ใช้กับฟีดหน้าแรก/แท็บ) · false = relevance (ใช้กับช่องค้นหา)
+     * @param useCache false = ข้ามแคช 5 นาที (ฟีดมีแคชของตัวเองแล้ว และต้องเห็นคลิปใหม่ทันทีเมื่อกดรีเฟรช)
+     */
+    fun search(query: String, sortByDate: Boolean = false, useCache: Boolean = true): List<SearchResultItem> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
-        val cached = searchCache[q]
-        if (cached != null && System.currentTimeMillis() - cached.first < SEARCH_CACHE_MS) {
-            return cached.second
+        val cacheKey = if (sortByDate) "$q|newest" else q
+        if (useCache) {
+            val cached = searchCache[cacheKey]
+            if (cached != null && System.currentTimeMillis() - cached.first < SEARCH_CACHE_MS) {
+                return cached.second
+            }
         }
         val body = JSONObject()
             .put("context", webContext())
             .put("query", q)
+        if (sortByDate) body.put("params", SP_NEWEST_FIRST)
         val json = post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", body)
         val out = mutableListOf<SearchResultItem>()
         collectVideoRenderers(json, out)
         val result = out.distinctBy { it.id }.take(20)
         if (searchCache.size > 12) searchCache.clear()
-        searchCache[q] = System.currentTimeMillis() to result
+        searchCache[cacheKey] = System.currentTimeMillis() to result
         return result
     }
 
