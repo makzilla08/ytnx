@@ -47,13 +47,27 @@ class InnertubeClient(
         private const val SEARCH_CACHE_MS = 5 * 60 * 1000L
 
         /**
-         * พารามิเตอร์ search "เรียงตามวันที่อัปโหลด + ชนิดวิดีโอ"
-         * (protobuf: sortBy=2, type=1) — วัดจริงแล้วได้คลิปใหม่สุดก่อน
-         * ต่างจาก relevance ที่ดันคลิปยอดวิวสูงหลายเดือน/ปีขึ้นก่อน
+         * พารามิเตอร์ search (protobuf base64) — วัดจริงจาก YouTube WEB 12/2026
+         * NEWEST: เรียงตามวันที่อัปโหลด + กรอง "สัปดาห์นี้" + ชนิดวิดีโอ
+         *         → คลิปล่าสุดจริงและมีพอให้ฟีดไม่เหลือชิ้นเดียว (แบบเดิมกรองแค่ "วันนี้")
+         * POPULAR: เรียงตามยอดวิว + กรอง "สัปดาห์นี้" + ชนิดวิดีโอ
+         *         → ยอดนิยมที่ยังสด ไม่ดึงคลิปหลายปีก่อนเข้ามาปน
+         * (ถ้าใส่ type filter ผิดลำดับ YouTube จะตอบว่าง/ไม่เรียง — ลำดับฟิลด์จึงสำคัญ)
          */
-        private const val SP_NEWEST_FIRST = "CAISBAgCEAE="
+        private const val SP_NEWEST = "CAISBAgDEAE="
+        private const val SP_POPULAR = "CAMSBAgDEAE="
 
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    }
+
+    /**
+     * วิธีเรียงผลค้นหา — ฟีดผสมทั้งสามแบบเพื่อให้ได้ทั้งของใหม่ ตรงเรื่อง และยอดนิยม
+     * RELEVANCE = ค่าเริ่มต้นของ YouTube (ไม่ต้องส่ง params)
+     */
+    enum class SearchSort(internal val params: String?) {
+        RELEVANCE(null),
+        NEWEST(SP_NEWEST),
+        POPULAR(SP_POPULAR),
     }
 
     @Volatile private var visitorData: String? = null
@@ -225,13 +239,13 @@ class InnertubeClient(
     /**
      * ค้นหา YouTube
      *
-     * @param sortByDate true = เรียงจากใหม่สุด (ใช้กับฟีดหน้าแรก/แท็บ) · false = relevance (ใช้กับช่องค้นหา)
+     * @param sort RELEVANCE = ตรงเรื่อง (ค่าเริ่มต้น) · NEWEST = ล่าสุด · POPULAR = ยอดวิวสูง
      * @param useCache false = ข้ามแคช 5 นาที (ฟีดมีแคชของตัวเองแล้ว และต้องเห็นคลิปใหม่ทันทีเมื่อกดรีเฟรช)
      */
-    fun search(query: String, sortByDate: Boolean = false, useCache: Boolean = true): List<SearchResultItem> {
+    fun search(query: String, sort: SearchSort = SearchSort.RELEVANCE, useCache: Boolean = true): List<SearchResultItem> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
-        val cacheKey = if (sortByDate) "$q|newest" else q
+        val cacheKey = "$q|${sort.name}"
         if (useCache) {
             val cached = searchCache[cacheKey]
             if (cached != null && System.currentTimeMillis() - cached.first < SEARCH_CACHE_MS) {
@@ -241,7 +255,7 @@ class InnertubeClient(
         val body = JSONObject()
             .put("context", webContext())
             .put("query", q)
-        if (sortByDate) body.put("params", SP_NEWEST_FIRST)
+        sort.params?.let { body.put("params", it) }
         val json = post("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", body)
         val out = mutableListOf<SearchResultItem>()
         collectVideoRenderers(json, out)

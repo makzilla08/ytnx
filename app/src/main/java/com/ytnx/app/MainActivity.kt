@@ -22,6 +22,7 @@ import androidx.media3.session.SessionToken
 import androidx.media3.ui.PlayerView
 import com.google.common.util.concurrent.ListenableFuture
 import com.ytnx.api.InnertubeClient
+import com.ytnx.api.InnertubeClient.SearchSort
 import com.ytnx.api.CommentsResult
 import com.ytnx.api.VideoComment
 import com.ytnx.api.YtExtractionException
@@ -52,8 +53,18 @@ class MainActivity : ComponentActivity() {
         /** ฟีดเก่ากว่านี้ = ดึงใหม่เมื่อถูกเรียก (สลับแท็บ/กลับเข้าแอป) */
         private const val FEED_TTL_MS = 30 * 60 * 1000L
 
-        /** หน้าแรกหมุนทีละ 3 แท็บต่อการรีเฟรช — เนื้อหาไม่ซ้ำเดิมทุกครั้ง */
-        private const val HOME_TABS_PER_REFRESH = 3
+        /** หน้าแรก: ข่าวอยู่ทุกครั้ง + ความสนใจ (คำค้นจากแท็บ) หมุนทีละ 2 แท็บต่อการรีเฟรช */
+        private const val HOME_NEWS_QUERY = "ข่าววันนี้ ล่าสุด"
+        private const val HOME_INTERESTS_PER_REFRESH = 2
+
+        /** แท็บทั่วไปผสม 3 มุมมอง: ล่าสุด + ตรงเรื่อง + ยอดนิยม */
+        private val FEED_SORTS = listOf(SearchSort.NEWEST, SearchSort.RELEVANCE, SearchSort.POPULAR)
+
+        /** จำนวนคลิปสูงสุดต่อฟีด (หลังรวมและ dedupe) */
+        private const val FEED_MAX_ITEMS = 30
+
+        /** จำนวนคลิปสูงสุดจากช่องเดียวกัน ต่อฟีด — กันฟีดซ้ำช่องเดียว */
+        private const val FEED_MAX_PER_CHANNEL = 2
     }
 
     private val client by lazy { InnertubeClient() }
@@ -102,6 +113,7 @@ class MainActivity : ComponentActivity() {
     private val feedCache = java.util.concurrent.ConcurrentHashMap<String, FeedEntry>()
     private var homeRotation = 0
     private var feedRequestId = 0
+    private var inFlightFeedKey: String? = null
     private var firstResume = true
 
     private var stallRetries = 0
@@ -169,7 +181,7 @@ class MainActivity : ComponentActivity() {
         }
         connectPlayer()
 
-        loadHomeAlgorithmFeed(YtnxStore.tabs)
+        loadSelectedTabFeed()
         mainHandler.postDelayed(historyTicker, HISTORY_TICK_MS)
 
         setContent {
@@ -387,9 +399,76 @@ class MainActivity : ComponentActivity() {
     private fun isFresh(entry: FeedEntry): Boolean =
         System.currentTimeMillis() - entry.savedAt < FEED_TTL_MS
 
+    /**
+     * สลับรายการจากหลาย bucket ทีละอัน (อันดับ 1 ของทุก bucket มาก่อน) + dedupe
+     * พร้อมจำกัดคลิปจากช่องเดิมไม่เกิน 2 ต่อฟีด — กันฟีดกลายเป็นช่องเดียวซ้ำ ๆ
+     * ถ้ายังไม่ครบ (แท็บแคบ/มีช่องเดียว) เติมรอบสองโดยไม่จำกัดช่อง
+     */
+    private fun interleaveDiverse(
+        buckets: List<List<VideoItem>>,
+        limit: Int,
+        maxPerChannel: Int = FEED_MAX_PER_CHANNEL,
+    ): List<VideoItem> {
+        val out = mutableListOf<VideoItem>()
+        val seen = HashSet<String>()
+        val perChannel = HashMap<String, Int>()
+
+        fun pass(cap: Int) {
+            val maxLen = buckets.maxOfOrNull { it.size } ?: 0
+            for (i in 0 until maxLen) {
+                for (bucket in buckets) {
+                    if (out.size >= limit) return
+                    val video = bucket.getOrNull(i) ?: continue
+                    if (!seen.add(video.id)) continue
+                    val key = video.channel.ifBlank { video.id }
+                    val used = perChannel[key] ?: 0
+                    if (cap > 0 && used >= cap) {
+                        seen.remove(video.id) // ให้รอบสองพิจารณาคลิปนี้ใหม่
+                        continue
+                    }
+                    perChannel[key] = used + 1
+                    out += video
+                }
+            }
+        }
+
+        pass(maxPerChannel)
+        if (out.size < limit) pass(maxPerChannel + 2)
+        if (out.size < limit) pass(0)
+        return out
+    }
+
+    /**
+     * ผสมผลค้นหา 3 มุมมองของคำค้นเดียวกัน — ล่าสุด + ตรงเรื่อง + ยอดนิยม
+     * เดิมใช้แค่ "ล่าสุดวันนี้" ทำให้แท็บเฉพาะทางบางแท็บได้คลิปเดียว
+     */
+    private fun mixedQueryVideos(
+        query: String,
+        tabId: String = "all",
+        sorts: List<SearchSort> = FEED_SORTS,
+    ): List<VideoItem> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val buckets = sorts.map { sort ->
+            java.util.concurrent.CompletableFuture.supplyAsync {
+                runCatching {
+                    client.search(q, sort, useCache = false).map { it.toVideoItem(tabId) }
+                }.getOrDefault(emptyList())
+            }
+        }.map { future ->
+            runCatching { future.get(25, java.util.concurrent.TimeUnit.SECONDS) }
+                .getOrDefault(emptyList())
+        }
+        return interleaveDiverse(buckets, FEED_MAX_ITEMS)
+    }
+
+    /**
+     * หน้าแรก (แท็บ "ยอดนิยม") = ข่าว + ความสนใจของผู้ใช้ · เอาเฉพาะล่าสุด
+     * ข่าวอยู่ทุกครั้ง ที่เหลือหมุนทีละ 2 แท็บต่อการรีเฟรช — เนื้อหาไม่ซ้ำเดิมทุกครั้ง
+     */
     private fun loadHomeAlgorithmFeed(tabs: List<CustomTab>, force: Boolean = false) {
         val requestId = ++feedRequestId
-        val cacheKey = "home:" + tabs.joinToString(",") { it.id }
+        val cacheKey = "home:v2:" + tabs.joinToString(",") { it.id }
         val cached = feedCache[cacheKey]
         if (!force && cached != null && isFresh(cached)) {
             feedVideos = cached.videos
@@ -408,23 +487,34 @@ class MainActivity : ComponentActivity() {
             isLoadingFeed = true
         }
 
-        // หมุนคำค้นทีละ 3 แท็บ: รีเฟรชครั้งถัดไปได้แท็บชุดใหม่ ไม่ใช่ข่าว+เพลงซ้ำตลอด
-        val tabQueries = tabs.mapNotNull { it.query.trim().takeIf(String::isNotEmpty) }.distinct()
-        val queries = if (tabQueries.isEmpty()) {
-            listOf("ข่าววันนี้ ล่าสุด")
+        // ความสนใจ = คำค้นของแท็บผู้ใช้ (ยกเว้นแท็บข่าว เพราะข่าวถูกใส่แยกอยู่แล้ว)
+        val interests = tabs
+            .filter { it.id != "all" && it.id != "news" && it.query.isNotBlank() }
+            .map { it.query.trim() }
+            .distinct()
+        val picked = if (interests.isEmpty()) {
+            emptyList()
         } else {
-            (0 until minOf(HOME_TABS_PER_REFRESH, tabQueries.size))
-                .map { tabQueries[(homeRotation + it) % tabQueries.size] }
+            // กระจายแท็บที่หยิบ (เช่น หยิบครึ่งแรก+ครึ่งหลัง) — กันได้สองแท็บหมวดใกล้กันจนฟีดซ้ำ
+            val stride = (interests.size / 2).coerceAtLeast(1)
+            (0 until minOf(HOME_INTERESTS_PER_REFRESH, interests.size))
+                .map { interests[(homeRotation + it * stride) % interests.size] }
         }
-        if (tabQueries.isNotEmpty()) homeRotation = (homeRotation + 1) % tabQueries.size
+        if (interests.isNotEmpty()) homeRotation = (homeRotation + 1) % interests.size
+        val queries = (listOf(HOME_NEWS_QUERY) + picked).distinct()
+
+        // ฟีดชุดนี้กำลังโหลดอยู่แล้ว — ไม่ยิงซ้ำเวลาผู้ใช้กดรัว ๆ
+        if (!force && inFlightFeedKey?.startsWith("$cacheKey#") == true) return
+        val feedToken = "$cacheKey#$requestId"
+        inFlightFeedKey = feedToken
 
         thread(name = "yt-home-algo") {
             try {
-                // ยิงพร้อมกัน — ครึ่งเวลาของการโหลดทีละคำ (ทีวีรู้สึกเร็วขึ้นชัด)
+                // ยิงพร้อมกันทุกคำค้น — ครึ่งเวลาของการโหลดทีละคำ (ทีวีรู้สึกเร็วขึ้นชัด)
                 val buckets = queries.map { q ->
                     java.util.concurrent.CompletableFuture.supplyAsync {
                         runCatching {
-                            client.search(q, sortByDate = true, useCache = false).map { it.toVideoItem() }
+                            client.search(q, SearchSort.NEWEST, useCache = false).map { it.toVideoItem() }
                         }.getOrDefault(emptyList())
                     }
                 }.map { future ->
@@ -432,19 +522,14 @@ class MainActivity : ComponentActivity() {
                         .getOrDefault(emptyList())
                 }
 
-                val mixed = mutableListOf<VideoItem>()
-                val maxLen = buckets.maxOfOrNull { it.size } ?: 0
-                for (i in 0 until maxLen) {
-                    for (b in buckets) {
-                        if (i < b.size) mixed += b[i]
-                    }
-                }
-                val finalFeed = mixed.distinctBy { it.id }.take(24)
+                // สลับข่าว/ความสนใจทีละคลิป + จำกัดช่องซ้ำ — หน้าแรกมีทั้งสองสายและหลากหลาย
+                val finalFeed = interleaveDiverse(buckets, FEED_MAX_ITEMS)
                 if (finalFeed.isNotEmpty()) {
                     feedCache[cacheKey] = FeedEntry(System.currentTimeMillis(), finalFeed)
                     YtnxStore.writeFeedCache(cacheKey, finalFeed)
                 }
                 runOnUiThread {
+                    if (inFlightFeedKey == feedToken) inFlightFeedKey = null
                     if (requestId != feedRequestId) return@runOnUiThread
                     if (finalFeed.isNotEmpty()) feedVideos = finalFeed
                     isLoadingFeed = false
@@ -452,25 +537,34 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) {
                 Log.e(TAG, "home algo failed", e)
                 runOnUiThread {
+                    if (inFlightFeedKey == feedToken) inFlightFeedKey = null
                     if (requestId == feedRequestId) isLoadingFeed = false
                 }
             }
         }
     }
 
-    private fun loadTabFeed(tab: CustomTab, force: Boolean = false) {
+    /**
+     * โหลดฟีดของแท็บ
+     * @param force true = ดึงใหม่ทันทีจากปุ่มรีเฟรช (ข้ามการกันยิงซ้ำ)
+     * @param alwaysRefresh true = เปิดแท็บซ้ำให้รีเฟรชเบื้องหลังเสมอ (โชว์แคชก่อนแล้วค่อยอัปเดต)
+     *                      false = ใช้ TTL 30 นาที (ใช้ตอนกลับเข้าแอป ไม่เปลืองเน็ตทุกครั้ง)
+     */
+    private fun loadTabFeed(tab: CustomTab, force: Boolean = false, alwaysRefresh: Boolean = true) {
         if (tab.query.isBlank()) {
-            loadHomeAlgorithmFeed(YtnxStore.tabs, force)
+            loadHomeAlgorithmFeed(YtnxStore.tabs, force || alwaysRefresh)
             return
         }
-        val requestId = ++feedRequestId
-        val cacheKey = "tab:${tab.id}"
+        val cacheKey = "tab:v2:${tab.id}"
         val cached = feedCache[cacheKey]
-        if (!force && cached != null && isFresh(cached)) {
+        val fresh = cached != null && isFresh(cached)
+        if (!force && !alwaysRefresh && fresh) {
             feedVideos = cached.videos
             isLoadingFeed = false
             return
         }
+
+        // โชว์แคชของแท็บนี้ทันทีก่อน แล้วค่อยดึงใหม่เบื้องหลัง (stale-while-revalidate)
         val disk = if (cached == null) YtnxStore.readFeedCache(cacheKey) else null
         val shown = cached?.videos ?: disk?.videos.orEmpty()
         if (shown.isNotEmpty()) {
@@ -480,15 +574,22 @@ class MainActivity : ComponentActivity() {
         } else {
             isLoadingFeed = true
         }
+
+        // แท็บนี้กำลังโหลดอยู่แล้ว — ไม่ยิงซ้ำ (กดรัว ๆ ไม่เปลืองเน็ต)
+        if (!force && inFlightFeedKey?.startsWith("$cacheKey#") == true) return
+        val requestId = ++feedRequestId
+        val feedToken = "$cacheKey#$requestId"
+        inFlightFeedKey = feedToken
         thread(name = "yt-tab-feed") {
             try {
-                val items = client.search(tab.query, sortByDate = true, useCache = false)
-                    .map { it.toVideoItem(tab.id) }
+                // แท็บทั่วไป = ล่าสุด + ตรงเรื่อง + ยอดนิยม ผสมกัน
+                val items = mixedQueryVideos(tab.query, tab.id)
                 if (items.isNotEmpty()) {
                     feedCache[cacheKey] = FeedEntry(System.currentTimeMillis(), items)
                     YtnxStore.writeFeedCache(cacheKey, items)
                 }
                 runOnUiThread {
+                    if (inFlightFeedKey == feedToken) inFlightFeedKey = null
                     if (requestId != feedRequestId) return@runOnUiThread
                     if (items.isNotEmpty()) feedVideos = items
                     isLoadingFeed = false
@@ -496,9 +597,23 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) {
                 Log.e(TAG, "tab feed failed", e)
                 runOnUiThread {
+                    if (inFlightFeedKey == feedToken) inFlightFeedKey = null
                     if (requestId == feedRequestId) isLoadingFeed = false
                 }
             }
+        }
+    }
+
+    /**
+     * เปิดแอป/กลับเข้าแอป = โหลดแท็บที่ผู้ใช้เลือกไว้ (ไม่ใช่หน้าแรกเสมอ)
+     * ใช้ TTL 30 นาทีตัดสินว่าจะยิงเน็ตใหม่ไหม — ต่างจากการกดเปิดแท็บซ้ำที่รีเฟรชเสมอ
+     */
+    private fun loadSelectedTabFeed() {
+        val tab = YtnxStore.tabs.firstOrNull { it.id == YtnxStore.selectedTabId }
+        if (tab == null || tab.query.isBlank()) {
+            loadHomeAlgorithmFeed(YtnxStore.tabs)
+        } else {
+            loadTabFeed(tab, alwaysRefresh = false)
         }
     }
 
@@ -848,8 +963,8 @@ class MainActivity : ComponentActivity() {
             firstResume = false
             return
         }
-        val tab = YtnxStore.tabs.firstOrNull { it.id == YtnxStore.selectedTabId }
-        if (tab == null || tab.query.isBlank()) loadHomeAlgorithmFeed(YtnxStore.tabs) else loadTabFeed(tab)
+        // กลับเข้าแอป: เปิดแท็บเดิมที่มีแคช TTL ตัดสิน (ต่างจากการกดเปิดแท็บซ้ำที่รีเฟรชเสมอ)
+        loadSelectedTabFeed()
     }
 
     override fun onStop() {

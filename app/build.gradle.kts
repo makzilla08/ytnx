@@ -12,8 +12,8 @@ android {
         applicationId = "com.ytnx.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.4-m2"
+        versionCode = 6
+        versionName = "0.4-m3"
         resourceConfigurations += listOf("th", "en")
     }
 
