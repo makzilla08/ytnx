@@ -2,7 +2,14 @@
 
 > อัปเดตเมื่อจบงานแต่ละรอบ · อ่านเมื่อเริ่มทำงานในโปรเจคนี้
 
-## สถานะปัจจุบัน (6 ธ.ค. 2026 — M1 Phone + TV UI เสร็จ & ทดสอบจริงแล้ว)
+## สถานะปัจจุบัน (10 ธ.ค. 2026 — v0.4-m4 Playback stability fixes)
+- **ขั้น**: M1 เสร็จสมบูรณ์ทั้ง `phone` (`com.ytnx.app`) และ `tv` (`com.ytnx.app.tv`) — ติดตั้งและทดสอบจริงบน Infinix X6532 และทีวี Aconatic 4K (`192.168.1.88:35107`) แล้ว
+- **ล่าสุด (10 ธ.ค. 2026)**: Release **v0.4-m4** (versionCode 8) — แก้การเล่นค้าง/หยุดระหว่างทาง
+  - `PlaybackService`: เพิ่มบัฟเฟอร์ (min 30s, playback 10s, rebuffer 15s) + prioritize time over size
+  - `MainActivity`: Stall watchdog 15s→8s, max retry 2→3, error handling แยก recoverable (IO/NETWORK/BEHIND_LIVE_WINDOW/READ_POSITION) retry 800ms
+  - APK: `app-phone-debug.apk` ติดตั้งบน Infinix X6532 สำเร็จ · Release: https://github.com/makzilla08/ytnx/releases/tag/v0.4-m4
+
+## สถานะก่อนหน้า (6 ธ.ค. 2026 — M1 Phone + TV UI เสร็จ & ทดสอบจริงแล้ว)
 - **ขั้น**: M1 เสร็จสมบูรณ์ทั้ง `phone` (`com.ytnx.app`) และ `tv` (`com.ytnx.app.tv`) — ติดตั้งและทดสอบจริงบน Infinix X6532 และทีวี Aconatic 4K (`192.168.1.88:35107`) แล้ว
 - Done แล้ว (6 ธ.ค. 2026):
   - **Phone UI (`src/phone`, `com.ytnx.app`)**:
@@ -104,3 +111,11 @@
 - กันยิงซ้ำ: `inFlightFeedKey` (token `cacheKey#requestId`) — กดแท็บรัว ๆ ไม่ยิงซ้ำ; cache key ขึ้น `v2` (แคชเก่าไม่ถูกใช้)
 - เปิดแท็บซ้ำ = **stale-while-revalidate**: โชว์แคชทันทีก่อนแล้วดึงใหม่เบื้องหลังทุกครั้ง (`alwaysRefresh=true`); กลับเข้าแอป/เปิดแอปใหม่ใช้ TTL 30 นาที; onCreate โหลดแท็บที่เลือกไว้ (เดิมโหลดหน้าแรกทับ)
 - ทดสอบ Infinix X6532 (v0.4-m3 versionCode 6): หน้าแรก 30 คลิป/23 ช่อง ผสมข่าว 5 ชม.+ฟุตบอล 12 ชม.+สายบันเทิง · แท็บข่าว 30 คลิป/18 ช่อง (โหนกระแสไม่เกิน 3) · "ทำทุเรียน" 30 คลิป/23 ช่อง (เดิม ~1) · เปิดแท็บข่าวซ้ำ: mtime คงเดิมตอนเปิด (โชว์แคช) แล้ว +39 วิหลังรีเฟรชเสร็จ; HOME→กลับเข้าแอป mtime ไม่เปลี่ยน (TTL) · TV flavor build ผ่าน
+
+## QA มือถือ 11 ธ.ค. 2026 (ก่อนแก้ v0.4-m5)
+- รายงานเต็ม `docs/QA-2026-12-11-phone.md` · สกรีนช็อต `~/Pictures/ytnx-qa-2026-12-11/`
+- Cold start: debug 5.2 วิ → release 2.0 วิ (Settings 0.88) · hot 0.12 วิ · no crash/ANR, janky 8.9%
+- Playback "หยุด/เล่นไม่ได้" reproduce ด้วยการตัดเน็ต: `IO_NETWORK_CONNECTION_FAILED` → re-fetch fail → error อังกฤษทับวิดีโอ → เน็ตกลับมาไม่ฟื้นเอง (watchdog ไม่เคยถูก schedule, stallRetries ไม่ reset, ไม่มี network callback)
+- บั๊กแฝง: `parseFormats()` `substringBefore(";")` ทำให้กรอง VP9 ใน `bestPlayable()` ไม่ทำงาน · HLS มี AVC+VP9 · muxed=0 จาก VISIONOS
+- UI: fullscreen แนวนอนไม่ immersive, หมุนจอเพลเยอร์เลย์เอาต์เพี้ยน, placeholder ค้นหาซ้อน
+- หมายเหตุ: บนเครื่อง Infinix ตอนนี้เป็น **release APK** (sign ด้วย ~/.android/debug.keystore, versionCode 8) ที่ build จาก working tree — กลับเป็น debug ได้ด้วย `adb install -r app/build/outputs/apk/phone/debug/app-phone-debug.apk`
