@@ -293,6 +293,7 @@ object YtnxStore {
         .put("thumb", v.thumbnailUrl)
         .put("tabId", v.tabId)
         .put("progress", v.progress.toDouble())
+        .put("channelId", v.channelId)
 
     fun videoFromJson(o: JSONObject): VideoItem = VideoItem(
         id = o.optString("id"),
@@ -303,6 +304,7 @@ object YtnxStore {
         thumbnailUrl = o.optString("thumb"),
         tabId = o.optString("tabId", "all"),
         progress = o.optDouble("progress", 0.0).toFloat(),
+        channelId = o.optString("channelId"),
     )
 
     private fun <T> parseArray(raw: String?, mapper: (JSONObject) -> T): List<T> {

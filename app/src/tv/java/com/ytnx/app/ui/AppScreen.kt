@@ -104,6 +104,11 @@ fun AppScreen(
     onSettingsChange: (YtnxSettings) -> Unit,
     onClearHistory: () -> Unit,
     onDeleteHistory: (String) -> Unit,
+    // หน้า channel ใช้เฉพาะมือถือ — ทีวีรับไว้ให้ลายเซ็นตรงกับ phone (ยังไม่แสดงผล)
+    channelVideos: List<VideoItem> = emptyList(),
+    isLoadingChannel: Boolean = false,
+    channelTitle: String = "",
+    onLoadChannel: (VideoItem) -> Unit = {},
 ) {
     var tabs by remember { PersistedState(YtnxStore.tabs) { YtnxStore.tabs = it } }
     var selectedTabId by remember { PersistedState(YtnxStore.selectedTabId) { YtnxStore.selectedTabId = it } }

@@ -9,6 +9,8 @@ data class VideoItem(
     val thumbnailUrl: String,
     val tabId: String = "all",
     val progress: Float = 0f,
+    /** browseId ของช่อง (UC...) — ว่างได้สำหรับแคช/ประวัติเก่า จะ resolve จากชื่อช่องตอนเปิดหน้า channel */
+    val channelId: String = "",
 )
 
 data class CustomTab(

@@ -2,6 +2,7 @@ package com.ytnx.app.ui
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,6 +67,10 @@ fun AppScreen(
     isSearching: Boolean,
     playerRelatedResults: List<VideoItem>,
     isLoadingPlayerRelated: Boolean,
+    channelVideos: List<VideoItem>,
+    isLoadingChannel: Boolean,
+    channelTitle: String,
+    onLoadChannel: (VideoItem) -> Unit,
     comments: List<VideoComment>,
     isLoadingComments: Boolean,
     commentsError: String?,
@@ -110,6 +115,7 @@ fun AppScreen(
     var showManageTabsDialog by remember { mutableStateOf(false) }
     var showSearchScreen by remember { mutableStateOf(false) }
     var showFullPlayer by remember { mutableStateOf(false) }
+    var openChannel by remember { mutableStateOf<VideoItem?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
     val activity = LocalContext.current as? Activity
@@ -126,6 +132,14 @@ fun AppScreen(
     var playlistTargetVideo by remember { mutableStateOf<VideoItem?>(null) }
     var activeQueue by remember { PersistedState(YtnxStore.sessionQueue) { YtnxStore.sessionQueue = it } }
     var actionMenuVideo by remember { mutableStateOf<VideoItem?>(null) }
+
+    fun openChannelScreen(video: VideoItem) {
+        openChannel = video
+        showFullPlayer = false
+        onLoadChannel(video)
+    }
+
+    BackHandler(enabled = openChannel != null) { openChannel = null }
 
     fun playNextInQueue(video: VideoItem) {
         if (currentVideo == null) {
@@ -185,7 +199,7 @@ fun AppScreen(
                     NavigationBar(containerColor = BgSurface, tonalElevation = 0.dp) {
                         NavigationBarItem(
                             selected = bottomTab == 0,
-                            onClick = { bottomTab = 0; showFullPlayer = false },
+                            onClick = { bottomTab = 0; showFullPlayer = false; openChannel = null },
                             icon = { Icon(Icons.Default.Home, contentDescription = "หน้าแรก") },
                             label = { Text("หน้าแรก", fontSize = 10.sp) },
                             colors = NavigationBarItemDefaults.colors(
@@ -201,6 +215,7 @@ fun AppScreen(
                             onClick = {
                                 bottomTab = 1
                                 showFullPlayer = false
+                                openChannel = null
                                 val q = selectedChannelFilter ?: subscribedChannels.firstOrNull().orEmpty()
                                 if (q.isNotBlank()) onSearchQuery(q)
                             },
@@ -216,7 +231,7 @@ fun AppScreen(
                         )
                         NavigationBarItem(
                             selected = bottomTab == 2,
-                            onClick = { bottomTab = 2; showFullPlayer = false },
+                            onClick = { bottomTab = 2; showFullPlayer = false; openChannel = null },
                             icon = { Icon(Icons.Default.PlaylistPlay, contentDescription = "เพลย์ลิสต์") },
                             label = { Text("เพลย์ลิสต์", fontSize = 10.sp) },
                             colors = NavigationBarItemDefaults.colors(
@@ -229,7 +244,7 @@ fun AppScreen(
                         )
                         NavigationBarItem(
                             selected = bottomTab == 3,
-                            onClick = { bottomTab = 3; showFullPlayer = false },
+                            onClick = { bottomTab = 3; showFullPlayer = false; openChannel = null },
                             icon = {
                                 BadgedBox(
                                     badge = {
@@ -289,8 +304,32 @@ fun AppScreen(
                     onRemoveFromQueue = { id -> activeQueue = activeQueue.filterNot { it.id == id } },
                     onOpenMenu = { actionMenuVideo = it },
                     onPlayRelated = { onPlayVideo(it) },
+                    onOpenChannel = { openChannelScreen(it) },
                     bindPlayerView = onBindPlayerView,
                     detachPlayerView = onDetachPlayerView,
+                )
+            } else if (openChannel != null) {
+                val target = openChannel!!
+                PhoneChannelScreen(
+                    title = channelTitle.ifBlank { target.channel },
+                    videos = channelVideos,
+                    isLoading = isLoadingChannel,
+                    isSubscribed = target.channel in subscribedChannels,
+                    onBack = { openChannel = null },
+                    onToggleSubscribe = {
+                        subscribedChannels = if (target.channel in subscribedChannels) {
+                            subscribedChannels - target.channel
+                        } else {
+                            subscribedChannels + target.channel
+                        }
+                    },
+                    onRetry = { onLoadChannel(target) },
+                    onPlayVideo = {
+                        onPlayVideo(it)
+                        showFullPlayer = true
+                    },
+                    onOpenMenu = { actionMenuVideo = it },
+                    onOpenChannel = { openChannelScreen(it) },
                 )
             } else if (showSearchScreen) {
                 PhoneSearchScreen(
@@ -311,6 +350,7 @@ fun AppScreen(
                         showFullPlayer = true
                     },
                     onDownload = { startDownload(it) },
+                    onOpenChannel = { openChannelScreen(it) },
                 )
             } else {
                 when (bottomTab) {
@@ -338,6 +378,7 @@ fun AppScreen(
                         onAddToPlaylist = { playlistTargetVideo = it },
                         onOpenMenu = { actionMenuVideo = it },
                         onOpenSettings = { showSettings = true },
+                        onOpenChannel = { openChannelScreen(it) },
                     )
                     1 -> PhoneSubscriptionsScreen(
                         channels = subscribedChannels,
@@ -359,6 +400,7 @@ fun AppScreen(
                             showFullPlayer = true
                         },
                         onOpenMenu = { actionMenuVideo = it },
+                        onOpenChannel = { openChannelScreen(it) },
                     )
                     2 -> PhonePlaylistScreen(
                         playlists = playlists,
@@ -457,6 +499,10 @@ fun AppScreen(
                 actionMenuVideo = null
                 startDownload(target)
             },
+            onOpenChannel = {
+                actionMenuVideo = null
+                openChannelScreen(target)
+            },
         )
     }
 
@@ -510,6 +556,7 @@ private fun PhoneHomeScreen(
     onAddToPlaylist: (VideoItem) -> Unit,
     onOpenMenu: (VideoItem) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenChannel: (VideoItem) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -662,7 +709,11 @@ private fun PhoneHomeScreen(
                         verticalAlignment = Alignment.Top,
                     ) {
                         Box(
-                            modifier = Modifier.size(36.dp).clip(CircleShape).background(BgElevated),
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(BgElevated)
+                                .clickable { onOpenChannel(video) },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(video.channel.take(1).uppercase(), color = AccentRed, fontWeight = FontWeight.Bold)
@@ -680,7 +731,7 @@ private fun PhoneHomeScreen(
                                 text = "${video.channel} · ${video.meta}",
                                 color = TextSecondary,
                                 fontSize = 12.sp,
-                                modifier = Modifier.padding(top = 2.dp),
+                                modifier = Modifier.padding(top = 2.dp).clickable { onOpenChannel(video) },
                             )
                         }
                         IconButton(onClick = { onOpenMenu(video) }) {
@@ -974,6 +1025,7 @@ private fun PhonePlayerScreen(
     onRemoveFromQueue: (String) -> Unit,
     onOpenMenu: (VideoItem) -> Unit,
     onPlayRelated: (VideoItem) -> Unit,
+    onOpenChannel: (VideoItem) -> Unit,
     bindPlayerView: (PlayerView) -> Unit,
     detachPlayerView: (PlayerView) -> Unit,
 ) {
@@ -1080,7 +1132,7 @@ private fun PhonePlayerScreen(
                         text = statusMessage ?: "${video.channel} · ${video.meta}",
                         color = TextSecondary,
                         fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 4.dp),
+                        modifier = Modifier.padding(top = 4.dp).clickable { onOpenChannel(video) },
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 10.dp)) {
                         val dl = download
@@ -1195,7 +1247,7 @@ private fun PhonePlayerScreen(
                                 )
                                 Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
                                     Text(next.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    Text(next.channel, color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+                                    Text(next.channel, color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp).clickable { onOpenChannel(next) })
                                 }
                                 IconButton(onClick = { onOpenMenu(next) }) {
                                     Icon(Icons.Default.MoreVert, contentDescription = "ตัวเลือก", tint = TextSecondary)
@@ -1406,6 +1458,7 @@ private fun PhoneSearchScreen(
     onSearch: (String) -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
     onDownload: (VideoItem) -> Unit,
+    onOpenChannel: (VideoItem) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
     Column(modifier = Modifier.fillMaxSize().background(BgBase)) {
@@ -1457,7 +1510,7 @@ private fun PhoneSearchScreen(
                     )
                     Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
                         Text(video.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text("${video.channel} · ${video.duration}", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                        Text("${video.channel} · ${video.duration}", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp).clickable { onOpenChannel(video) })
                     }
                     IconButton(onClick = { onDownload(video) }) {
                         Icon(Icons.Default.Download, contentDescription = "ดาวน์โหลด", tint = TextSecondary)
@@ -1565,6 +1618,109 @@ private fun Modifier.verticalScrollBar(scrollState: ScrollState): Modifier = dra
 }
 
 @Composable
+private fun PhoneChannelScreen(
+    title: String,
+    videos: List<VideoItem>,
+    isLoading: Boolean,
+    isSubscribed: Boolean,
+    onBack: () -> Unit,
+    onToggleSubscribe: () -> Unit,
+    onRetry: () -> Unit,
+    onPlayVideo: (VideoItem) -> Unit,
+    onOpenMenu: (VideoItem) -> Unit,
+    onOpenChannel: (VideoItem) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize().background(BgBase)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Default.ArrowBack, contentDescription = "กลับ", tint = TextPrimary)
+            }
+            Box(
+                modifier = Modifier.size(40.dp).clip(CircleShape).background(BgElevated),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(title.take(1).uppercase(), color = AccentRed, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+            Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(title, color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = if (isLoading) "กำลังโหลดวิดีโอของช่อง…" else "${videos.size} วิดีโอ",
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (isSubscribed) BgElevated else AccentRed)
+                    .clickable { onToggleSubscribe() }
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+            ) {
+                Text(
+                    text = if (isSubscribed) "ติดตามอยู่ ✓" else "+ ติดตาม",
+                    color = if (isSubscribed) TextSecondary else TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+
+        if (isLoading) {
+            LinearProgressIndicator(color = AccentRed, trackColor = BgElevated, modifier = Modifier.fillMaxWidth())
+        }
+
+        if (!isLoading && videos.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("โหลดวิดีโอของช่องนี้ไม่ได้", color = TextSecondary)
+                    TextButton(onClick = onRetry) {
+                        Text("ลองใหม่", color = AccentRed, fontSize = 13.sp)
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            items(videos, key = { video -> video.id }) { video ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { onPlayVideo(video) },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AsyncImage(
+                        model = video.thumbnailUrl,
+                        contentDescription = video.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.width(132.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
+                    )
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                        Text(video.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${video.channel} · ${video.duration}",
+                            color = TextSecondary,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 3.dp).clickable { onOpenChannel(video) },
+                        )
+                        if (video.meta.isNotBlank()) {
+                            Text(video.meta, color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
+                        }
+                    }
+                    IconButton(onClick = { onOpenMenu(video) }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "ตัวเลือก", tint = TextSecondary)
+                    }
+                }
+            }
+            }
+        }
+    }
+}
+
+@Composable
 private fun PhoneSubscriptionsScreen(
     channels: List<String>,
     selectedChannel: String?,
@@ -1574,6 +1730,7 @@ private fun PhoneSubscriptionsScreen(
     onAddChannel: (String) -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
     onOpenMenu: (VideoItem) -> Unit,
+    onOpenChannel: (VideoItem) -> Unit,
 ) {
     var showAdd by remember { mutableStateOf(false) }
     var newChannel by remember { mutableStateOf("") }
@@ -1643,7 +1800,7 @@ private fun PhoneSubscriptionsScreen(
                     )
                     Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
                         Text(video.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text("${video.channel} · ${video.duration}", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp))
+                        Text("${video.channel} · ${video.duration}", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp).clickable { onOpenChannel(video) })
                     }
                     IconButton(onClick = { onOpenMenu(video) }) {
                         Icon(Icons.Default.MoreVert, contentDescription = "ตัวเลือก", tint = TextSecondary)
@@ -1792,6 +1949,7 @@ private fun VideoActionDialog(
     onAddToQueue: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onDownload: () -> Unit,
+    onOpenChannel: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1802,6 +1960,7 @@ private fun VideoActionDialog(
                 ActionMenuRow("▶  เล่นทันที", onPlayNow)
                 ActionMenuRow("⏭  เล่นถัดไป (ต่อจากที่กำลังเล่น)", onPlayNext)
                 ActionMenuRow("➕  เพิ่มเข้าคิวเล่น", onAddToQueue)
+                ActionMenuRow("📺  ดูช่อง ${video.channel}", onOpenChannel)
                 ActionMenuRow("📋  เพิ่มในเพลย์ลิสต์", onAddToPlaylist)
                 ActionMenuRow("⬇  ดาวน์โหลดไว้ออฟไลน์", onDownload)
             }
@@ -1873,8 +2032,6 @@ private fun AddToPlaylistDialog(
         },
     )
 }
-
-/** ดึง videoId จากข้อความที่ผู้ใช้พิมพ์ (ลิงก์ YouTube หรือ id 11 ตัว) — null = เป็นคำค้นทั่วไป */
 private fun videoIdFromInput(raw: String): String? {
     val s = raw.trim()
     if (s.matches(Regex("[A-Za-z0-9_-]{11}"))) return s

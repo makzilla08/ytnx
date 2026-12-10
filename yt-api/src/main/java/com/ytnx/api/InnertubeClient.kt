@@ -57,6 +57,13 @@ class InnertubeClient(
         private const val SP_NEWEST = "CAISBAgDEAE="
         private const val SP_POPULAR = "CAMSBAgDEAE="
 
+        /**
+         * แท็บ "วิดีโอ" ของช่อง — วัดจริงจาก browseEndpoint.params ของ tabRenderer (12/2026)
+         * (ค่าแบบสั้น "EgZ2aWRlb3M=" ที่เดาจากชื่อแท็บใช้ไม่ได้ — ต้องใช้ค่าตรงจาก response)
+         */
+        private const val SP_CHANNEL_VIDEOS = "EgZ2aWRlb3PyBgQKAjoA"
+        private const val BROWSE_URL = "https://www.youtube.com/youtubei/v1/browse"
+
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }
 
@@ -234,6 +241,8 @@ class InnertubeClient(
         val meta: String,
         val duration: String,
         val thumbnailUrl: String,
+        /** browseId ของช่องเจ้าของคลิป (UC...) — ว่างถ้า response ไม่มี (เช่นแคชเก่า) */
+        val channelId: String = "",
     )
 
     /**
@@ -263,6 +272,112 @@ class InnertubeClient(
         if (searchCache.size > 12) searchCache.clear()
         searchCache[cacheKey] = System.currentTimeMillis() to result
         return result
+    }
+
+    /**
+     * วิดีโอทั้งหมดในแท็บ "วิดีโอ" ของช่อง (browseId = UC...)
+     *
+     * response ปี 2026 ไม่ส่ง videoRenderer แล้ว — ส่ง `lockupViewModel` แทน
+     * (contentId/metadata/badge ความยาว) จึง parse ทั้งสองแบบแล้วรวมกัน
+     */
+    fun channelVideos(browseId: String, channelName: String = ""): List<SearchResultItem> {
+        val id = browseId.trim()
+        if (id.isEmpty()) return emptyList()
+        val body = JSONObject()
+            .put("context", webContext())
+            .put("browseId", id)
+            .put("params", SP_CHANNEL_VIDEOS)
+        val json = post("$BROWSE_URL?$PRETTY_PRINT", body)
+        return parseChannelBrowse(json, id, channelName)
+    }
+
+    /** แยก parse ออกจาก network เพื่อ unit test ด้วย fixture ได้ */
+    internal fun parseChannelBrowse(json: JSONObject, browseId: String, channelName: String): List<SearchResultItem> {
+        val out = mutableListOf<SearchResultItem>()
+        collectLockups(json, out, browseId, channelName)
+        val legacy = mutableListOf<SearchResultItem>()
+        collectVideoRenderers(json, legacy)
+        out += legacy
+        return out.distinctBy { it.id }.take(40)
+    }
+
+    /**
+     * `lockupViewModel` ใน browse ของช่อง:
+     * contentId=videoId · metadata.lockupMetadataViewModel.title.content=ชื่อคลิป
+     * metadataRows[0] = ช่อง · แถวถัดไป = ยอดวิว/เวลา · badge ใน thumbnail = ความยาว
+     */
+    private fun collectLockups(node: Any?, out: MutableList<SearchResultItem>, browseId: String, channelName: String) {
+        when (node) {
+            is JSONObject -> {
+                val lockup = node.optJSONObject("lockupViewModel")
+                if (lockup != null && lockup.optString("contentType") == "LOCKUP_CONTENT_TYPE_VIDEO") {
+                    val id = lockup.optString("contentId")
+                    if (id.isNotEmpty()) {
+                        val metaModel = lockup.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")
+                        val title = metaModel?.optJSONObject("title")?.optString("content").orEmpty()
+                        val rows = lockupRowTexts(metaModel)
+                        val channel = rows.firstOrNull()?.firstOrNull()
+                            ?.ifBlank { channelName }
+                            ?: channelName.ifBlank { "YouTube" }
+                        val meta = (rows.drop(1).flatten().ifEmpty { rows.firstOrNull()?.drop(1).orEmpty() })
+                            .filter { it.isNotBlank() }
+                            .joinToString(" · ")
+                        out += SearchResultItem(
+                            id = id,
+                            title = title.ifEmpty { id },
+                            channel = channel,
+                            meta = meta,
+                            duration = findBadgeText(lockup.optJSONObject("contentImage")).ifEmpty { "LIVE" },
+                            thumbnailUrl = "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+                            channelId = browseId,
+                        )
+                    }
+                }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    collectLockups(node.opt(keys.next()), out, browseId, channelName)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    collectLockups(node.opt(i), out, browseId, channelName)
+                }
+            }
+        }
+    }
+
+    /** metadataRows → แต่ละแถวเป็นลิสต์ข้อความของ metadataParts (เฉพาะ text.content) */
+    private fun lockupRowTexts(metaModel: JSONObject?): List<List<String>> {
+        val rows = metaModel?.optJSONObject("metadata")?.optJSONObject("contentMetadataViewModel")
+            ?.optJSONArray("metadataRows") ?: return emptyList()
+        return (0 until rows.length()).map { r ->
+            val parts = rows.optJSONObject(r)?.optJSONArray("metadataParts")
+            if (parts == null) emptyList() else (0 until parts.length()).map { p ->
+                parts.optJSONObject(p)?.optJSONObject("text")?.optString("content").orEmpty()
+            }
+        }
+    }
+
+    /** หาข้อความ badge ความยาว (thumbnailBadgeViewModel.text) ลึกสุดใน subtree ที่ให้มา */
+    private fun findBadgeText(node: Any?): String {
+        when (node) {
+            is JSONObject -> {
+                node.optJSONObject("thumbnailBadgeViewModel")?.optString("text")
+                    ?.takeIf { it.isNotBlank() }?.let { return it }
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val found = findBadgeText(node.opt(keys.next()))
+                    if (found.isNotEmpty()) return found
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until node.length()) {
+                    val found = findBadgeText(node.opt(i))
+                    if (found.isNotEmpty()) return found
+                }
+            }
+        }
+        return ""
     }
 
     // ---------------- ความคิดเห็น ----------------
@@ -336,6 +451,11 @@ class InnertubeClient(
                         val published = vr.optJSONObject("publishedTimeText")?.optString("simpleText").orEmpty()
                         val duration = vr.optJSONObject("lengthText")?.optString("simpleText").orEmpty().ifEmpty { "LIVE" }
                         val meta = listOf(views, published).filter { it.isNotEmpty() }.joinToString(" · ")
+                        // browseId ของช่องจาก runs ของ byline (ownerText/shortBylineText/longBylineText)
+                        // คลิปร่วม (collab) run แรกอาจเป็น dialog ไม่มี browseEndpoint → หา run แรกที่มี
+                        val channelId = extractBrowseId(vr.optJSONObject("ownerText"))
+                            .ifBlank { extractBrowseId(vr.optJSONObject("shortBylineText")) }
+                            .ifBlank { extractBrowseId(vr.optJSONObject("longBylineText")) }
                         out += SearchResultItem(
                             id = id,
                             title = title.ifEmpty { id },
@@ -343,6 +463,7 @@ class InnertubeClient(
                             meta = meta,
                             duration = duration,
                             thumbnailUrl = "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+                            channelId = channelId,
                         )
                     }
                 }
@@ -357,6 +478,18 @@ class InnertubeClient(
                 }
             }
         }
+    }
+
+    /** browseId (UC...) แรกใน runs[].navigationEndpoint.browseEndpoint — internal เพื่อ test */
+    internal fun extractBrowseId(obj: JSONObject?): String {
+        if (obj == null) return ""
+        val runs = obj.optJSONArray("runs") ?: return ""
+        for (i in 0 until runs.length()) {
+            val browseId = runs.optJSONObject(i)?.optJSONObject("navigationEndpoint")
+                ?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+            if (browseId.isNotBlank()) return browseId
+        }
+        return ""
     }
 
     private fun extractRunsText(obj: JSONObject?): String {

@@ -27,14 +27,28 @@ data class PlayerResult(
     val audioOnly: List<StreamFormat>,
 ) {
     /**
-     * เลือกสตรีมที่จะเล่น (M0): HLS ก่อน (ครบ audio+video ไม่ต้อง merge) > muxed ดีสุด > video-only ดีสุด
+     * เลือกสตรีมที่จะเล่น: HLS ก่อน > muxed H.264 > video-only H.264
+     * ข้าม VP9 (video/x-vnd.on2.vp9) เพราะ HW decoder บน MediaTek ค้างบ่อย (Error 0x80000000)
      * @return Triple(url, mimeType, isHls) หรือ null ถ้าไม่มีอะไรเล่นได้
      */
     fun bestPlayable(): Triple<String, String, Boolean>? {
+        // 1. HLS (มักเป็น H.264 แล้ว ไม่ต้องแยก audio/video)
         hlsUrl?.let { return Triple(it, "application/x-mpegURL", true) }
+
+        // 2. muxed H.264 เท่านั้น — กรอง VP9 ออก
+        val h264Muxed = muxed.filter { it.mimeType.contains("avc") || it.mimeType.contains("mp4") && !it.mimeType.contains("vp9") }
+        h264Muxed.maxByOrNull { it.bitrate }?.let { return Triple(it.url, it.mimeType, false) }
+
+        // 3. video-only H.264
+        val h264VideoOnly = videoOnly.filter { it.mimeType.contains("avc") || it.mimeType.contains("mp4") && !it.mimeType.contains("vp9") }
+        h264VideoOnly.sortedWith(compareByDescending<StreamFormat> { it.height }.thenByDescending { it.bitrate })
+            .firstOrNull()?.let { return Triple(it.url, it.mimeType, false) }
+
+        // 4. Fallback: ถ้ามีแต่ VP9 ให้ลองเล่นดู (บางเครื่องเล่นได้)
         muxed.maxByOrNull { it.bitrate }?.let { return Triple(it.url, it.mimeType, false) }
         videoOnly.sortedWith(compareByDescending<StreamFormat> { it.height }.thenByDescending { it.bitrate })
             .firstOrNull()?.let { return Triple(it.url, it.mimeType, false) }
+
         return null
     }
 }
