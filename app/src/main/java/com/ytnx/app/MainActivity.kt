@@ -90,6 +90,10 @@ class MainActivity : ComponentActivity() {
     private var isSearching by mutableStateOf(false)
     private var playerRelatedResults by mutableStateOf<List<VideoItem>>(emptyList())
     private var isLoadingPlayerRelated by mutableStateOf(false)
+    private var channelVideos by mutableStateOf<List<VideoItem>>(emptyList())
+    private var isLoadingChannel by mutableStateOf(false)
+    private var channelTitle by mutableStateOf("")
+    private var channelRequestId = 0
 
     // ความคิดเห็นใต้ตัวเล่น
     private var comments by mutableStateOf<List<VideoComment>>(emptyList())
@@ -125,13 +129,13 @@ class MainActivity : ComponentActivity() {
             val player = controller ?: return
             if (player.playbackState != Player.STATE_BUFFERING) return
             val video = currentVideo ?: return
-            if (stallRetries >= 2) {
-                statusMessage = "✗ สตรีมค้างนาน — เน็ตอาจช้า ลองใหม่อีกครั้ง"
+            if (stallRetries >= 3) {
+                statusMessage = "✗ สตรีมค้างนาน — ลองรีเฟรชหรือเปลี่ยนคุณภาพ"
                 isLoadingStream = false
                 return
             }
             stallRetries++
-            statusMessage = "สตรีมค้าง กำลังเชื่อมต่อใหม่…"
+            statusMessage = "สตรีมค้าง กำลังเชื่อมต่อใหม่… ($stallRetries/3)"
             playVideo(video, resumeFromHistory = true)
         }
     }
@@ -197,6 +201,10 @@ class MainActivity : ComponentActivity() {
                     isSearching = isSearching,
                     playerRelatedResults = playerRelatedResults,
                     isLoadingPlayerRelated = isLoadingPlayerRelated,
+                    channelVideos = channelVideos,
+                    isLoadingChannel = isLoadingChannel,
+                    channelTitle = channelTitle,
+                    onLoadChannel = { video -> loadChannelVideos(video) },
                     comments = comments,
                     isLoadingComments = isLoadingComments,
                     commentsError = commentsError,
@@ -332,10 +340,24 @@ class MainActivity : ComponentActivity() {
         override fun onPlayerError(error: PlaybackException) {
             Log.e(TAG, "player error: ${error.errorCodeName}", error)
             val video = currentVideo ?: return
-            if (retriedForVideo != video.id) {
+
+            // แยก error ที่ retry ได้ vs ไม่ได้ — ใช้ errorCodeName string compare กัน typo
+            val errorName = error.errorCodeName
+            val isRecoverable = when {
+                errorName.contains("IO", ignoreCase = true) || errorName.contains("NETWORK", ignoreCase = true) -> true
+                errorName.contains("BEHIND_LIVE_WINDOW", ignoreCase = true) -> true
+                errorName.contains("READ_POSITION", ignoreCase = true) -> true
+                error.cause != null && error.cause is java.io.IOException -> true
+                else -> false
+            }
+
+            if (isRecoverable && retriedForVideo != video.id) {
                 retriedForVideo = video.id
-                statusMessage = "สตรีมสะดุด กำลังเชื่อมต่อใหม่…"
-                mainHandler.postDelayed({ playVideo(video, resumeFromHistory = true) }, 1200)
+                statusMessage = "สัญญาณไม่ดี กำลังลองใหม่…"
+                mainHandler.postDelayed({ playVideo(video, resumeFromHistory = true) }, 800)
+            } else if (isRecoverable && stallRetries < 3) {
+                // ใช้ stall watchdog logic แทน
+                mainHandler.postDelayed(stallWatchdog, 500)
             } else {
                 isPlaying = false
                 isLoadingStream = false
@@ -939,7 +961,49 @@ class MainActivity : ComponentActivity() {
         duration = duration,
         thumbnailUrl = thumbnailUrl,
         tabId = tabId,
+        channelId = channelId,
     )
+
+    /**
+     * โหลดวิดีโอของช่องจากคลิปที่แตะ (หน้า channel บนมือถือ)
+     * มี channelId (browseId) อยู่แล้ว = ยิง browse ตรง · ไม่มี (แคช/ประวัติเก่า)
+     * = ค้นชื่อช่องแล้วเอา browseId จากผลแรกที่ชื่อช่องตรงเป๊ะ (ไม่เจอจึงเอาผลแรกที่มี id)
+     */
+    private fun loadChannelVideos(video: VideoItem) {
+        val name = video.channel.trim()
+        if (name.isBlank() && video.channelId.isBlank()) return
+        val requestId = ++channelRequestId
+        channelTitle = name
+        channelVideos = emptyList()
+        isLoadingChannel = true
+        thread(name = "yt-channel") {
+            try {
+                val browseId = video.channelId.ifBlank {
+                    val found = client.search(name)
+                    found.firstOrNull { it.channelId.isNotBlank() && it.channel.equals(name, ignoreCase = true) }?.channelId
+                        ?: found.firstOrNull { it.channelId.isNotBlank() }?.channelId
+                        ?: ""
+                }
+                val items = if (browseId.isNotBlank()) {
+                    client.channelVideos(browseId, name).map { it.toVideoItem() }
+                } else {
+                    emptyList()
+                }
+                runOnUiThread {
+                    if (requestId != channelRequestId) return@runOnUiThread
+                    channelVideos = items
+                    isLoadingChannel = false
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "channel videos failed", e)
+                runOnUiThread {
+                    if (requestId != channelRequestId) return@runOnUiThread
+                    channelVideos = emptyList()
+                    isLoadingChannel = false
+                }
+            }
+        }
+    }
 
     private fun extractVideoId(raw: String): String? {
         val s = raw.trim()

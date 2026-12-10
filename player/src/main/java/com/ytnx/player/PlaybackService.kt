@@ -39,11 +39,12 @@ class PlaybackService : MediaSessionService() {
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        15_000,
-                        45_000,
-                        1_500,
-                        3_000,
+                        30_000,   // minBufferMs: เก็บไว้ 30 วิก่อนเริ่มเล่น
+                        120_000,  // maxBufferMs
+                        10_000,   // bufferForPlaybackMs: เล่นต่อตอนมี 10 วิ (เดิม 1.5)
+                        15_000,   // bufferForPlaybackAfterRebufferMs: หลังค้าง ให้สะสม 15 วิก่อนเล่นต่อ
                     )
+                    .setPrioritizeTimeOverSizeThresholds(true)
                     .build(),
             )
             .build()
