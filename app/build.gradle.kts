@@ -12,8 +12,8 @@ android {
         applicationId = "com.ytnx.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.4-m4"
+        versionCode = 9
+        versionName = "0.4-m5"
         resourceConfigurations += listOf("th", "en")
     }
 
@@ -28,9 +28,30 @@ android {
         }
     }
 
+    signingConfigs {
+        // build release ที่ติดตั้งทับ debug ได้ (คีย์เดียวกัน) — สำหรับ build ทดสอบ/ใช้เอง
+        // ถ้ามี keystore จริงในภายหลัง ให้เปลี่ยนมาใช้ของจริงก่อนอัปขึ้นสโตร์
+        create("localRelease") {
+            val debugKey = File(System.getProperty("user.home"), ".android/debug.keystore")
+            if (debugKey.isFile) {
+                storeFile = debugKey
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("localRelease")
+            // R8 ย่อ+optimize: เปิดแอปเร็วขึ้นและ APK เล็กลง (เดิมปิดไว้ = แม้แต่ release ก็ไม่ถูก optimize)
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 

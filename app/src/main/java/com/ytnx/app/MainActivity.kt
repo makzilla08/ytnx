@@ -1,5 +1,10 @@
 package com.ytnx.app
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -53,6 +58,12 @@ class MainActivity : ComponentActivity() {
         /** ฟีดเก่ากว่านี้ = ดึงใหม่เมื่อถูกเรียก (สลับแท็บ/กลับเข้าแอป) */
         private const val FEED_TTL_MS = 30 * 60 * 1000L
 
+        /** สตรีมค้าง (BUFFERING) นานเกินนี้ = เริ่มกู้เอง (เดิมประกาศไว้แต่ไม่เคยถูกเรียก) */
+        private const val STALL_TIMEOUT_MS = 10_000L
+
+        /** กู้ได้สูงสุดกี่ครั้งต่อการเล่นหนึ่งครั้ง ก่อนยอมแพ้และบอกผู้ใช้ */
+        private const val MAX_RECOVER_ATTEMPTS = 4
+
         /** หน้าแรก: ข่าวอยู่ทุกครั้ง + ความสนใจ (คำค้นจากแท็บ) หมุนทีละ 2 แท็บต่อการรีเฟรช */
         private const val HOME_NEWS_QUERY = "ข่าววันนี้ ล่าสุด"
         private const val HOME_INTERESTS_PER_REFRESH = 2
@@ -70,6 +81,11 @@ class MainActivity : ComponentActivity() {
     private val client by lazy { InnertubeClient() }
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    /** เขียนประวัติลงดิสก์ทีละงาน (กันเขียนทับกัน/สลับลำดับ) นอก main thread */
+    private val historyWriter = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "yt-history-write").apply { isDaemon = true }
+    }
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var boundView: PlayerView? = null
@@ -85,7 +101,7 @@ class MainActivity : ComponentActivity() {
     private var statusMessage by mutableStateOf<String?>(null)
 
     private var feedVideos by mutableStateOf<List<VideoItem>>(emptyList())
-    private var isLoadingFeed by mutableStateOf(false)
+    private var isLoadingFeed by mutableStateOf(true) // เริ่มด้วย skeleton — ฟีดจะมาแทนเมื่อแคช/เน็ตตอบ
     private var searchResults by mutableStateOf<List<VideoItem>>(emptyList())
     private var isSearching by mutableStateOf(false)
     private var playerRelatedResults by mutableStateOf<List<VideoItem>>(emptyList())
@@ -121,22 +137,102 @@ class MainActivity : ComponentActivity() {
     private var firstResume = true
 
     private var stallRetries = 0
+    private var decodeRetries = 0
     private var pendingPlayback: (() -> Unit)? = null
 
-    /** สตรีมค้าง (buffer ค้างเกิน 15 วิ) → ต่อใหม่เอง ไม่ต้องให้ผู้ใช้กดเอง */
+    /** สตรีมที่ดึงได้ล่าสุดของคลิปที่กำลังเล่น — ใช้ re-prepare โดยไม่ต้องยิงเน็ตใหม่ */
+    private var cachedStream: Triple<String, String, Boolean>? = null
+    private var cachedStreamVideoId: String? = null
+
+    /** งานที่จะทำเมื่อเน็ตกลับมา (ตั้งไว้ตอนเจอ error ที่รอสัญญาณได้) */
+    private var retryOnNetwork: (() -> Unit)? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var wasOnline = true
+
+    private val connectivity: ConnectivityManager?
+        get() = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+
+    private fun isOnline(): Boolean {
+        val cm = connectivity ?: return true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /** เน็ตกลับมา → เล่นต่อเองทันที (ไม่ต้องให้ผู้ใช้กด) */
+    private fun startNetworkWatch() {
+        if (networkCallback != null) return
+        val cm = connectivity ?: return
+        wasOnline = isOnline()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val cameBack = !wasOnline
+                wasOnline = true
+                if (!cameBack) return
+                mainHandler.post {
+                    stallRetries = 0
+                    val retry = retryOnNetwork
+                    retryOnNetwork = null
+                    if (retry != null) {
+                        statusMessage = "⏳ เน็ตกลับมาแล้ว กำลังเล่นต่อ…"
+                        retry()
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (isOnline()) return
+                wasOnline = false
+                mainHandler.post {
+                    if (controller?.playbackState == Player.STATE_BUFFERING) {
+                        statusMessage = "⏳ ขาดการเชื่อมต่อ — จะเล่นต่อให้เมื่อเน็ตกลับมา"
+                    }
+                }
+            }
+        }
+        runCatching {
+            cm.registerNetworkCallback(
+                NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build(),
+                callback,
+            )
+            networkCallback = callback
+        }
+    }
+
+    private fun stopNetworkWatch() {
+        networkCallback?.let { cb -> runCatching { connectivity?.unregisterNetworkCallback(cb) } }
+        networkCallback = null
+    }
+
+    private fun scheduleStallCheck() {
+        mainHandler.removeCallbacks(stallWatchdog)
+        mainHandler.postDelayed(stallWatchdog, STALL_TIMEOUT_MS)
+    }
+
+    private fun cancelStallCheck() {
+        mainHandler.removeCallbacks(stallWatchdog)
+    }
+
+    /** สตรีมค้าง (BUFFERING) นานเกิน STALL_TIMEOUT_MS → กู้เองโดยไม่ต้องให้ผู้ใช้กด */
     private val stallWatchdog = object : Runnable {
         override fun run() {
             val player = controller ?: return
             if (player.playbackState != Player.STATE_BUFFERING) return
             val video = currentVideo ?: return
-            if (stallRetries >= 3) {
-                statusMessage = "✗ สตรีมค้างนาน — ลองรีเฟรชหรือเปลี่ยนคุณภาพ"
+            if (!isOnline()) {
+                statusMessage = "⏳ ขาดการเชื่อมต่อ — จะเล่นต่อให้เมื่อเน็ตกลับมา"
+                retryOnNetwork = { recoverPlayback(video) }
+                return
+            }
+            if (stallRetries >= MAX_RECOVER_ATTEMPTS) {
                 isLoadingStream = false
+                statusMessage = "✗ เน็ตช้าเกินไป — แตะเล่นอีกครั้งภายหลัง"
                 return
             }
             stallRetries++
-            statusMessage = "สตรีมค้าง กำลังเชื่อมต่อใหม่… ($stallRetries/3)"
-            playVideo(video, resumeFromHistory = true)
+            statusMessage = "⏳ สตรีมค้าง กำลังเชื่อมต่อใหม่… ($stallRetries/$MAX_RECOVER_ATTEMPTS)"
+            recoverPlayback(video)
         }
     }
 
@@ -163,18 +259,27 @@ class MainActivity : ComponentActivity() {
         }
         settings = YtnxStore.settings
         history = YtnxStore.history
-        downloads = YtnxStore.downloads.mapNotNull { item ->
-            if (OfflineDownloader.isDownloaded(this, item.video.id)) {
-                item.copy(state = DownloadState.DONE, progress = 1f, error = null)
-            } else if (item.state == DownloadState.INTERRUPTED) {
-                item
-            } else {
-                null
+        // ตรวจไฟล์ offline ทั้งโฟลเดอร์ + เดินดูรายการ = งาน I/O หนัก → ทำหลังเฟรมแรก ไม่ให้ค้างเปิดแอป
+        thread(name = "yt-downloads-scan") {
+            val mapped = runCatching {
+                YtnxStore.downloads.mapNotNull { item ->
+                    if (OfflineDownloader.isDownloaded(this, item.video.id)) {
+                        item.copy(state = DownloadState.DONE, progress = 1f, error = null)
+                    } else if (item.state == DownloadState.INTERRUPTED) {
+                        item
+                    } else {
+                        null
+                    }
+                }
+            }.getOrDefault(emptyList())
+            val bytes = runCatching { OfflineDownloader.totalBytes(this) }.getOrDefault(0L)
+            runOnUiThread {
+                // รายการที่โหลดค้าง: เก็บไว้ให้เห็น + กดโหลดใหม่ได้ แทนที่จะหายเงียบ ๆ
+                YtnxStore.downloads = mapped
+                downloads = mapped
+                storageBytes = bytes
             }
         }
-        // รายการที่โหลดค้าง: เก็บไว้ให้เห็น + กดโหลดใหม่ได้ แทนที่จะหายเงียบ ๆ
-        YtnxStore.downloads = downloads
-        storageBytes = OfflineDownloader.totalBytes(this)
         // เปิดแอปใหม่: ให้มินิเพลเยอร์ถือคลิปล่าสุดไว้ กดเล่นแล้วไปต่อจากตำแหน่งเดิม
         if (currentVideo == null) currentVideo = history.firstOrNull()?.video
 
@@ -184,8 +289,10 @@ class MainActivity : ComponentActivity() {
             if (!granted) notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
         connectPlayer()
+        startNetworkWatch()
 
-        loadSelectedTabFeed()
+        // เริ่มโหลดฟีดหลังเฟรมแรกวาดเสร็จ — อย่าแย่ง main thread กับ composition แรก
+        window.decorView.post { loadSelectedTabFeed() }
         mainHandler.postDelayed(historyTicker, HISTORY_TICK_MS)
 
         setContent {
@@ -323,9 +430,19 @@ class MainActivity : ComponentActivity() {
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
             when (playbackState) {
-                Player.STATE_READY -> isLoadingStream = false
+                Player.STATE_BUFFERING -> scheduleStallCheck()
+                Player.STATE_READY -> {
+                    isLoadingStream = false
+                    cancelStallCheck()
+                    // เล่นได้ปกติแล้ว = ล้างตัวนับการกู้ เพื่อให้กู้ใหม่ได้ถ้าค้างอีก
+                    stallRetries = 0
+                    decodeRetries = 0
+                    retriedForVideo = null
+                    retryOnNetwork = null
+                }
                 Player.STATE_ENDED -> {
                     isPlaying = false
+                    cancelStallCheck()
                     saveHistorySnapshot()
                     onPlaybackEndedCallback?.invoke()
                 }
@@ -334,36 +451,118 @@ class MainActivity : ComponentActivity() {
 
         override fun onIsPlayingChanged(playing: Boolean) {
             isPlaying = playing
-            if (!playing) saveHistorySnapshot()
+            if (playing) {
+                cancelStallCheck()
+                stallRetries = 0
+                retryOnNetwork = null
+                // เล่นได้แล้ว เคลียร์ข้อความ "รอ/กำลังกู้" ออกจากจอ
+                if (statusMessage?.startsWith("⏳") == true) statusMessage = null
+            } else {
+                saveHistorySnapshot()
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
             Log.e(TAG, "player error: ${error.errorCodeName}", error)
             val video = currentVideo ?: return
 
-            // แยก error ที่ retry ได้ vs ไม่ได้ — ใช้ errorCodeName string compare กัน typo
-            val errorName = error.errorCodeName
-            val isRecoverable = when {
-                errorName.contains("IO", ignoreCase = true) || errorName.contains("NETWORK", ignoreCase = true) -> true
-                errorName.contains("BEHIND_LIVE_WINDOW", ignoreCase = true) -> true
-                errorName.contains("READ_POSITION", ignoreCase = true) -> true
-                error.cause != null && error.cause is java.io.IOException -> true
-                else -> false
+            // decoder พังกลางเรื่อง (เจอบน MediaTek + VP9) → สร้าง codec ใหม่ก่อน 1 ครั้ง
+            if (isDecoderProblem(error) && decodeRetries < 2) {
+                decodeRetries++
+                isLoadingStream = false
+                statusMessage = "⏳ ตัวเล่นวิดีโอสะดุด กำลังเริ่มใหม่…"
+                mainHandler.postDelayed({ recoverPlayback(video) }, 400)
+                return
             }
 
-            if (isRecoverable && retriedForVideo != video.id) {
-                retriedForVideo = video.id
-                statusMessage = "สัญญาณไม่ดี กำลังลองใหม่…"
-                mainHandler.postDelayed({ playVideo(video, resumeFromHistory = true) }, 800)
-            } else if (isRecoverable && stallRetries < 3) {
-                // ใช้ stall watchdog logic แทน
-                mainHandler.postDelayed(stallWatchdog, 500)
-            } else {
-                isPlaying = false
+            // เน็ตหลุด/ช้า = รอสัญญาณกลับมาแล้วเล่นต่อเอง (ไม่ยิงเน็ตซ้ำ pointless)
+            if (isNetworkProblem(error) && !isOnline()) {
                 isLoadingStream = false
-                statusMessage = "✗ เล่นไม่ได้: ${error.errorCodeName}"
+                statusMessage = "⏳ ขาดการเชื่อมต่อ — จะเล่นต่อให้เมื่อเน็ตกลับมา"
+                retryOnNetwork = { recoverPlayback(video) }
+                cancelStallCheck()
+                return
             }
+
+            val sameVideo = retriedForVideo == video.id
+            if (isNetworkProblem(error) && !sameVideo) {
+                retriedForVideo = video.id
+                isLoadingStream = false
+                statusMessage = "⏳ สัญญาณไม่ดี กำลังลองใหม่…"
+                mainHandler.postDelayed({ recoverPlayback(video) }, 1_000)
+                return
+            }
+
+            if (isNetworkProblem(error) && stallRetries < MAX_RECOVER_ATTEMPTS) {
+                mainHandler.postDelayed(stallWatchdog, 1_500)
+                return
+            }
+
+            isPlaying = false
+            isLoadingStream = false
+            cancelStallCheck()
+            statusMessage = "✗ ${friendlyError(error)}"
         }
+    }
+
+    private fun isDecoderProblem(error: PlaybackException): Boolean = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+        -> true
+
+        else -> false
+    }
+
+    private fun isNetworkProblem(error: PlaybackException): Boolean = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_TIMEOUT,
+        -> true
+
+        else -> false
+    }
+
+    /** ข้อความสั้น ๆ ภาษาไทยสำหรับผู้ใช้ — รายละเอียดจริงอยู่ใน logcat */
+    private fun friendlyError(error: PlaybackException): String = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+        -> "ลิงก์วิดีโอหมดอายุ — กดเล่นอีกครั้ง"
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_TIMEOUT,
+        -> "เน็ตไม่เสถียร — กดเล่นอีกครั้งเมื่อสัญญาณดี"
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+        -> "เครื่องเล่นวิดีโอนี้ไม่ได้"
+        PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> "หลุดจากไลฟ์สด — กำลังกลับไปจุดล่าสุด"
+        else -> "เล่นไม่ได้ชั่วคราว"
+    }
+
+    /**
+     * กู้การเล่น: ใช้ URL เดิมที่เพิ่งดึงมา (re-prepare ที่ตำแหน่งเดิม) ก่อน — ไม่ต้องยิงเน็ตใหม่
+     * ค่อยดึง player response ใหม่เฉพาะเมื่อไม่มี URL เดิม หรือ error เป็นแบบลิงก์หมดอายุ
+     */
+    private fun recoverPlayback(video: VideoItem) {
+        val player = controller
+        val cached = cachedStream
+        if (player != null && cached != null && cachedStreamVideoId == video.id) {
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            val item = MediaItem.Builder()
+                .setUri(cached.first)
+                .setMediaId(video.id)
+                .apply { if (cached.third) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+            player.setMediaItem(item)
+            player.prepare()
+            if (pos > 0L) player.seekTo(pos)
+            player.play()
+            isLoadingStream = false
+            scheduleStallCheck()
+            return
+        }
+        playVideo(video, resumeFromHistory = true, resumeAtMs = player?.currentPosition)
     }
 
     private fun bindPlayerView(view: PlayerView) {
@@ -399,7 +598,8 @@ class MainActivity : ComponentActivity() {
             durationMs = duration,
         )
         history = (listOf(entry) + history.filterNot { it.video.id == video.id }).take(200)
-        YtnxStore.recordHistory(video, position, duration)
+        // เขียน JSON ทั้งก้อนทุก 10 วิ (history ≤200 รายการ) — ทำบน main = jank ตอนเล่น
+        historyWriter.execute { runCatching { YtnxStore.recordHistory(video, position, duration) } }
         // เก็บรูปปกไว้ด้วย เพื่อให้รายการประวัติยังดูรู้เรื่องตอนไม่มีเน็ต
         if (!OfflineDownloader.historyThumbFile(this, video.id).isFile) {
             thread(name = "yt-thumb") {
@@ -499,14 +699,22 @@ class MainActivity : ComponentActivity() {
         }
 
         // โชว์ของเดิมทันที (ถ้ามี) แล้วดึงใหม่เบื้องหลัง — เปิดแอปไม่ต้องรอเน็ต
-        val disk = if (cached == null) YtnxStore.readFeedCache(cacheKey) else null
-        val shown = cached?.videos ?: disk?.videos.orEmpty()
-        if (shown.isNotEmpty()) {
-            if (cached == null) feedCache[cacheKey] = FeedEntry(disk?.savedAt ?: 0L, shown)
-            feedVideos = shown
+        if (cached != null) {
+            feedVideos = cached.videos
             isLoadingFeed = false
         } else {
             isLoadingFeed = true
+            // อ่านแคชจากดิสก์ใน background — parse JSON 30 คลิปบน main thread คือส่วนหนึ่งของอาการเปิดแอปช้า
+            thread(name = "yt-feed-cache") {
+                val disk = YtnxStore.readFeedCache(cacheKey)
+                if (disk.videos.isEmpty()) return@thread
+                runOnUiThread {
+                    if (requestId != feedRequestId) return@runOnUiThread
+                    if (feedCache[cacheKey] == null) feedCache[cacheKey] = FeedEntry(disk.savedAt, disk.videos)
+                    if (feedVideos.isEmpty()) feedVideos = disk.videos
+                    isLoadingFeed = false
+                }
+            }
         }
 
         // ความสนใจ = คำค้นของแท็บผู้ใช้ (ยกเว้นแท็บข่าว เพราะข่าวถูกใส่แยกอยู่แล้ว)
@@ -586,21 +794,28 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        // โชว์แคชของแท็บนี้ทันทีก่อน แล้วค่อยดึงใหม่เบื้องหลัง (stale-while-revalidate)
-        val disk = if (cached == null) YtnxStore.readFeedCache(cacheKey) else null
-        val shown = cached?.videos ?: disk?.videos.orEmpty()
-        if (shown.isNotEmpty()) {
-            if (cached == null) feedCache[cacheKey] = FeedEntry(disk?.savedAt ?: 0L, shown)
-            feedVideos = shown
-            isLoadingFeed = false
-        } else {
-            isLoadingFeed = true
-        }
-
         // แท็บนี้กำลังโหลดอยู่แล้ว — ไม่ยิงซ้ำ (กดรัว ๆ ไม่เปลืองเน็ต)
         if (!force && inFlightFeedKey?.startsWith("$cacheKey#") == true) return
         val requestId = ++feedRequestId
         val feedToken = "$cacheKey#$requestId"
+
+        // โชว์แคชของแท็บนี้ก่อน แล้วค่อยดึงใหม่เบื้องหลัง (stale-while-revalidate)
+        if (cached != null) {
+            feedVideos = cached.videos
+            isLoadingFeed = false
+        } else {
+            isLoadingFeed = true
+            thread(name = "yt-feed-cache") {
+                val disk = YtnxStore.readFeedCache(cacheKey)
+                if (disk.videos.isEmpty()) return@thread
+                runOnUiThread {
+                    if (requestId != feedRequestId) return@runOnUiThread
+                    if (feedCache[cacheKey] == null) feedCache[cacheKey] = FeedEntry(disk.savedAt, disk.videos)
+                    if (feedVideos.isEmpty()) feedVideos = disk.videos
+                    isLoadingFeed = false
+                }
+            }
+        }
         inFlightFeedKey = feedToken
         thread(name = "yt-tab-feed") {
             try {
@@ -764,11 +979,15 @@ class MainActivity : ComponentActivity() {
 
     // ---------------- playback ----------------
 
-    private fun playVideo(video: VideoItem, resumeFromHistory: Boolean = true) {
+    private fun playVideo(
+        video: VideoItem,
+        resumeFromHistory: Boolean = true,
+        /** ตำแหน่งเริ่มเล่น (มิลลิวินาที) — ใช้ตอนกู้การเล่นให้ต่อจากจุดที่ค้างอยู่ */
+        resumeAtMs: Long? = null,
+    ) {
         currentVideo = video
         isLoadingStream = true
         statusMessage = "กำลังเชื่อมต่อสตรีม..."
-        if (retriedForVideo != video.id) retriedForVideo = null
         // คลิปใหม่ = ความคิดเห็นชุดใหม่ (ล้างของเก่า กันโชว์ผิดคลิป)
         if (commentsVideoId != video.id) {
             commentsRequestId++
@@ -787,7 +1006,7 @@ class MainActivity : ComponentActivity() {
                 if (local.isFile) {
                     val uri = local.toURI().toString()
                     runOnUiThread {
-                        val resume = if (resumeFromHistory) resumePositionFor(video.id) else 0L
+                        val resume = resumeAtMs ?: if (resumeFromHistory) resumePositionFor(video.id) else 0L
                         startPlayback(video, uri, isHls = true, label = "ออฟไลน์", resumeMs = resume)
                     }
                     return@thread
@@ -802,7 +1021,9 @@ class MainActivity : ComponentActivity() {
                 )
                 runOnUiThread {
                     currentVideo = merged
-                    val resume = if (resumeFromHistory) resumePositionFor(video.id) else 0L
+                    cachedStream = playable
+                    cachedStreamVideoId = video.id
+                    val resume = resumeAtMs ?: if (resumeFromHistory) resumePositionFor(video.id) else 0L
                     startPlayback(
                         merged,
                         playable.first,
@@ -814,10 +1035,32 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) {
                 Log.e(TAG, "fetch failed", e)
                 runOnUiThread {
-                    statusMessage = "✗ ${e.message ?: e::class.java.simpleName}"
                     isLoadingStream = false
+                    val offline = !isOnline()
+                    statusMessage = if (offline) {
+                        retryOnNetwork = { playVideo(video, resumeFromHistory, resumeAtMs) }
+                        "✗ ขาดการเชื่อมต่อ — จะเล่นต่อให้เมื่อเน็ตกลับมา"
+                    } else {
+                        "✗ ${friendlyFetchError(e)}"
+                    }
                 }
             }
+        }
+    }
+
+    private fun friendlyFetchError(e: Exception): String {
+        val text = e.message.orEmpty()
+        return when {
+            text.contains("Unable to resolve host", true) ||
+                text.contains("Failed to connect", true) ||
+                e is java.net.UnknownHostException ||
+                e is java.io.IOException && !text.contains("HTTP", true) ->
+                "ขาดการเชื่อมต่อ — แตะเล่นอีกครั้งเมื่อเน็ตกลับมา"
+
+            text.contains("HTTP 403", true) -> "ลิงก์วิดีโอหมดอายุ — กดเล่นอีกครั้ง"
+            text.contains("status=", true) && text.contains("LOGIN", true) -> "คลิปนี้ต้องเข้าสู่ระบบจึงจะเล่นได้"
+            text.contains("status=", true) && text.contains("UNPLAYABLE", true) -> "คลิปนี้ไม่ให้เล่นจากแอป"
+            else -> "โหลดสตรีมไม่สำเร็จ — กดเล่นอีกครั้ง"
         }
     }
 
@@ -845,6 +1088,8 @@ class MainActivity : ComponentActivity() {
         c.play()
         isPlaying = true
         isLoadingStream = false
+        // เริ่มนับเวลาไว้ ถ้าค้างเกิน STALL_TIMEOUT_MS จะกู้เองโดยไม่ต้องให้ผู้ใช้กด
+        scheduleStallCheck()
         saveHistorySnapshot()
     }
 
@@ -1046,6 +1291,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(historyTicker)
+        cancelStallCheck()
+        stopNetworkWatch()
         controller?.removeListener(playerListener)
         controllerFuture?.let { runCatching { MediaController.releaseFuture(it) } }
         controller = null

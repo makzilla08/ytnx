@@ -1,6 +1,10 @@
 package com.ytnx.app.ui
 
 import android.app.Activity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.ui.AspectRatioFrameLayout
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ScrollState
@@ -120,12 +124,38 @@ fun AppScreen(
     var isFullscreen by remember { mutableStateOf(false) }
     val activity = LocalContext.current as? Activity
 
-    LaunchedEffect(isFullscreen) {
-        activity?.requestedOrientation = if (isFullscreen) {
+    LaunchedEffect(isFullscreen, showFullPlayer) {
+        activity?.requestedOrientation = when {
             // เต็มจอ = หมุนแนวนอนเสมอ (เหมือน YouTube) — ไม่งั้นวิดีโอ 16:9 จะเหลือแถบแคบกลางจอแนวตั้ง
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            isFullscreen -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            // หน้าเล่น (ไม่เต็มจอ) ล็อกแนวตั้ง — เลย์เอาต์ยังไม่รองรับ landscape เต็มรูปแบบ
+            showFullPlayer -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        // เต็มจอ = ซ่อน status bar/nav bar จริง (เดิมบาร์ยังอยู่ ทำให้เหลือแถบดำ)
+        val window = activity?.window ?: return@LaunchedEffect
+        if (isFullscreen) {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                hide(WindowInsetsCompat.Type.systemBars())
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
         } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                show(WindowInsetsCompat.Type.systemBars())
+            }
+            WindowCompat.setDecorFitsSystemWindows(window, true)
+        }
+    }
+    // ออกจากหน้าเล่นทั้งที่ยังเต็มจอ → คืนบาร์ระบบให้หน้าจออื่น
+    DisposableEffect(Unit) {
+        onDispose {
+            val window = activity?.window
+            if (window != null && isFullscreen) {
+                WindowCompat.getInsetsController(window, window.decorView)
+                    .show(WindowInsetsCompat.Type.systemBars())
+                WindowCompat.setDecorFitsSystemWindows(window, true)
+            }
         }
     }
     var playlists by remember { PersistedState(YtnxStore.playlists) { YtnxStore.playlists = it } }
@@ -1044,6 +1074,15 @@ private fun PhonePlayerScreen(
         onDispose { playerView?.let(detachPlayerView) }
     }
 
+    // เต็มจอ = ขยายภาพเต็มขอบจอ (เหมือน YouTube) ไม่ปล่อยแถบดำซ้าย/ขวา
+    LaunchedEffect(isFullscreen, playerView) {
+        playerView?.resizeMode = if (isFullscreen) {
+            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        } else {
+            AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize().background(BgBase)) {
         Box(
             modifier = if (isFullscreen) {
@@ -1088,11 +1127,14 @@ private fun PhonePlayerScreen(
                     )
                 }
             }
+            val notice = statusMessage
+            val showNotice = notice != null &&
+                (notice.startsWith("✗") || notice.startsWith("⏳"))
             if (isLoading) {
                 CircularProgressIndicator(color = AccentRed, modifier = Modifier.align(Alignment.Center))
-            } else if (statusMessage?.startsWith("✗") == true) {
+            } else if (showNotice) {
                 Text(
-                    text = statusMessage,
+                    text = notice!!.removePrefix("⏳ "),
                     color = TextPrimary,
                     fontSize = 13.sp,
                     modifier = Modifier
@@ -1472,8 +1514,17 @@ private fun PhoneSearchScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("ค้นหาด้วยคำ หรือวางลิงก์ YouTube", color = TextSecondary, fontSize = 13.sp) },
+                placeholder = {
+                    Text(
+                        "ค้นหา หรือวางลิงก์ YouTube",
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { if (query.isNotBlank()) onSearch(query) }),
                 modifier = Modifier.weight(1f),

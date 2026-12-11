@@ -27,6 +27,7 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
 
         val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(YtnxMediaSourceFactory(this))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -39,10 +40,10 @@ class PlaybackService : MediaSessionService() {
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(
-                        30_000,   // minBufferMs: เก็บไว้ 30 วิก่อนเริ่มเล่น
-                        120_000,  // maxBufferMs
-                        10_000,   // bufferForPlaybackMs: เล่นต่อตอนมี 10 วิ (เดิม 1.5)
-                        15_000,   // bufferForPlaybackAfterRebufferMs: หลังค้าง ให้สะสม 15 วิก่อนเล่นต่อ
+                        20_000,   // minBufferMs: เก็บล่วงหน้า 20 วิ (มือถือเน็ตไม่นิ่ง — ไม่ต้องเผื่อไกลเกิน)
+                        90_000,   // maxBufferMs
+                        2_500,    // bufferForPlaybackMs: เริ่มเล่นเมื่อมี 2.5 วิ (เดิม 10 = ผู้ใช้รู้สึกว่าค้าง)
+                        4_000,    // bufferForPlaybackAfterRebufferMs: หลังค้าง สะสม 4 วิแล้วเล่นต่อ (เดิม 15)
                     )
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build(),

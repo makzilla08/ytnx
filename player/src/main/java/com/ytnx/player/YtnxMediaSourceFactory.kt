@@ -1,0 +1,120 @@
+package com.ytnx.player
+
+import android.content.Context
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistParserFactory
+import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
+import androidx.media3.exoplayer.hls.playlist.HlsPlaylist
+import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParserFactory
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.ParsingLoadable
+import java.io.InputStream
+
+/**
+ * ตัวสร้าง MediaSource ของ ytnx — กรอง HLS ที่เป็น VP9/AV1 ออก เหลือ AVC
+ *
+ * ทำไม: YouTube ส่ง HLS หลาย variant (avc1 + vp09 + av01) มาใน master เดียว
+ * ExoPlayer จะเลือกตาม bandwidth โดยไม่สนใจว่า decoder ของเครื่องรับได้จริงหรือไม่
+ * บน MediaTek (Infinix X6532) เจอ `MediaCodecVideoRenderer error ... video/x-vnd.on2.vp9`
+ * → DECODING_FAILED กลางเรื่อง (ทดสอบจริง 11 ธ.ค. 2026)
+ *
+ * วิธี: ห่อ playlist parser แล้วตัด variant ที่ codecs เป็น vp8/vp09/av01 ออก
+ * ถ้าตัดหมด (คลิปที่มีแต่ VP9) จะคืนของเดิมทั้งก้อน ไม่ให้เล่นไม่ได้เลย
+ */
+@OptIn(markerClass = [UnstableApi::class])
+class YtnxMediaSourceFactory(context: Context) : MediaSource.Factory {
+
+    private val delegate = DefaultMediaSourceFactory(context)
+    private val hls: HlsMediaSource.Factory =
+        HlsMediaSource.Factory(DefaultDataSource.Factory(context))
+            .setPlaylistParserFactory(AvcOnlyPlaylistParserFactory())
+
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        val mime = mediaItem.localConfiguration?.mimeType
+        val uri = mediaItem.localConfiguration?.uri?.toString().orEmpty()
+        val looksHls = mime == MimeTypes.APPLICATION_M3U8 || uri.contains(".m3u8", ignoreCase = true)
+        return if (looksHls) hls.createMediaSource(mediaItem) else delegate.createMediaSource(mediaItem)
+    }
+
+    override fun getSupportedTypes(): IntArray = delegate.supportedTypes
+
+    override fun setDrmSessionManagerProvider(
+        drmSessionManagerProvider: DrmSessionManagerProvider,
+    ): MediaSource.Factory {
+        delegate.setDrmSessionManagerProvider(drmSessionManagerProvider)
+        return this
+    }
+
+    override fun setLoadErrorHandlingPolicy(
+        loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
+    ): MediaSource.Factory {
+        delegate.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+        return this
+    }
+}
+
+/**
+ * ห่อ parser ของ Media3: อ่าน master playlist แล้วเหลือเฉพาะ variant ที่เป็น AVC
+ * (variant ที่ไม่ระบุ codecs = ปล่อยไว้)
+ */
+@OptIn(markerClass = [UnstableApi::class])
+internal class AvcOnlyPlaylistParserFactory(
+    private val base: HlsPlaylistParserFactory = DefaultHlsPlaylistParserFactory(),
+) : HlsPlaylistParserFactory {
+
+    override fun createPlaylistParser(): ParsingLoadable.Parser<HlsPlaylist> =
+        FilteringParser(base.createPlaylistParser())
+
+    override fun createPlaylistParser(
+        multivariantPlaylist: HlsMultivariantPlaylist,
+        mediaPlaylist: HlsMediaPlaylist?,
+    ): ParsingLoadable.Parser<HlsPlaylist> =
+        FilteringParser(base.createPlaylistParser(multivariantPlaylist, mediaPlaylist))
+
+    private class FilteringParser(
+        private val delegate: ParsingLoadable.Parser<HlsPlaylist>,
+    ) : ParsingLoadable.Parser<HlsPlaylist> {
+
+        override fun parse(uri: Uri, inputStream: InputStream): HlsPlaylist {
+            val playlist = delegate.parse(uri, inputStream)
+            if (playlist !is HlsMultivariantPlaylist) return playlist
+            val kept = playlist.variants.filter { isPlayableCodec(it.format.codecs) }
+            // ตัดหมด หรือไม่ได้ตัดอะไรเลย → คืนของเดิม (ไม่แตะ)
+            if (kept.isEmpty() || kept.size == playlist.variants.size) return playlist
+            return HlsMultivariantPlaylist(
+                playlist.baseUri,
+                playlist.tags,
+                kept,
+                playlist.videos,
+                playlist.audios,
+                playlist.subtitles,
+                playlist.closedCaptions,
+                playlist.muxedAudioFormat,
+                playlist.muxedCaptionFormats,
+                playlist.hasIndependentSegments,
+                playlist.variableDefinitions,
+                playlist.sessionKeyDrmInitData,
+            )
+        }
+
+        /** AVC = ใช้ HW decoder ที่เสถียรบนเครื่องนี้ */
+        private fun isPlayableCodec(codecs: String?): Boolean {
+            if (codecs.isNullOrBlank()) return true
+            val lower = codecs.lowercase()
+            val isVp = lower.contains("vp09") || lower.contains("vp9") ||
+                lower.contains("vp08") || lower.contains("vp8")
+            val isAv1 = lower.contains("av01")
+            return !isVp && !isAv1
+        }
+    }
+}

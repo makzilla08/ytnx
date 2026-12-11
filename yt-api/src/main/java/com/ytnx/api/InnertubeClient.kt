@@ -218,7 +218,9 @@ class InnertubeClient(
         for (i in 0 until array.length()) {
             val f = array.optJSONObject(i) ?: continue
             val u = f.optString("url").ifBlank { null } ?: continue // cipher/sig ยังไม่รองรับใน M0
-            val mime = f.optString("mimeType").substringBefore(";")
+            // เก็บ codec ไว้ด้วย ("video/mp4; codecs=\"avc1.640028\"") — ใช้เลือก decoder ที่เครื่องเล่นได้จริง
+            // (เดิมตัดด้วย substringBefore(";") ทำให้กรอง VP9 ไม่เคยทำงาน)
+            val mime = f.optString("mimeType")
             if (mime.isBlank()) continue
             out.add(
                 StreamFormat(
