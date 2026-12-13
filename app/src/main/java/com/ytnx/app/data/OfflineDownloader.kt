@@ -2,6 +2,7 @@ package com.ytnx.app.data
 
 import android.content.Context
 import com.ytnx.app.ui.model.VideoItem
+import com.ytnx.player.HlsAudioTracks
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -107,6 +108,8 @@ object OfflineDownloader {
         video: VideoItem,
         hlsUrl: String,
         maxWidth: Int = 1280,
+        /** true = เก็บเฉพาะเสียงต้นฉบับ (ไม่โหลดภาพ) */
+        audioOnly: Boolean = false,
         cancelled: AtomicBoolean = AtomicBoolean(false),
         onProgress: (Float, String) -> Unit = { _, _ -> },
     ): DownloadResult {
@@ -119,9 +122,30 @@ object OfflineDownloader {
             val master = parseMaster(masterText, hlsUrl)
             onProgress(0.02f, "เลือกคุณภาพ")
 
+            if (audioOnly) {
+                val audio = HlsAudioTracks.pickOriginal(master.audio, null)
+                    ?: throw IllegalStateException("คลิปนี้ไม่มีแทร็กเสียงแยกให้โหลด")
+                android.util.Log.i("ytnx", "ดาวน์โหลดเฉพาะเสียง: ${audio.name} (${audio.language})")
+                var audioBytes = 0L
+                val stats = downloadPlaylist(audio.uri, dir, "audio", cancelled) { b ->
+                    audioBytes += b
+                    onProgress(0.05f + 0.9f * (audioBytes.toFloat() / 8_000_000f), "เสียง ${humanSize(audioBytes)}")
+                }
+                writeAudioOnlyMaster(dir, audio)
+                saveThumbnail(video.thumbnailUrl, File(dir, "thumb.jpg"))
+                onProgress(1f, "เสร็จแล้ว")
+                return DownloadResult(
+                    folder = dir.name,
+                    quality = YtnxSettings.AUDIO_ONLY,
+                    bytes = audioBytes,
+                    segmentCount = stats.segments,
+                )
+            }
+
             val variant = pickVariant(master.variants, maxWidth)
-            val audio = master.audio.firstOrNull { it.group == variant.audioGroup }
-                ?: master.audio.firstOrNull()
+            // เสียงต้นฉบับเท่านั้น — YouTube ส่งเสียงพากย์อัตโนมัติ (dubbed-auto) มาเป็นตัวแรกด้วย
+            val audio = HlsAudioTracks.pickOriginal(master.audio, variant.audioGroup)
+            android.util.Log.i("ytnx", "ดาวน์โหลดเสียง: ${audio?.name} (${audio?.language}) dubbed=${audio?.isDubbed}")
 
             val totalUnits = 1 + (if (audio != null) 1 else 0)
             var done = 0
@@ -150,7 +174,7 @@ object OfflineDownloader {
             step()
 
             val quality = if (variant.height > 0) "${variant.height}p" else "auto"
-            writeMaster(dir, variant, audio != null, quality)
+            writeMaster(dir, variant, audio, quality)
             saveThumbnail(video.thumbnailUrl, File(dir, "thumb.jpg"))
             onProgress(1f, "เสร็จแล้ว")
 
@@ -177,9 +201,7 @@ object OfflineDownloader {
         val audioGroup: String?,
     )
 
-    private class Audio(val group: String, val uri: String, val isDefault: Boolean)
-
-    private class Master(val variants: List<Variant>, val audio: List<Audio>)
+    private class Master(val variants: List<Variant>, val audio: List<HlsAudioTracks.Audio>)
 
     private fun parseMaster(text: String, baseUrl: String): Master {
         if (!text.contains("#EXT-X-STREAM-INF")) {
@@ -190,22 +212,11 @@ object OfflineDownloader {
             )
         }
         val variants = mutableListOf<Variant>()
-        val audio = mutableListOf<Audio>()
         var pendingInf: Map<String, String>? = null
         for (raw in text.lineSequence()) {
             val line = raw.trim()
             when {
-                line.startsWith("#EXT-X-MEDIA:") -> {
-                    val a = parseAttrs(line.substringAfter(":"))
-                    if (a["TYPE"].equals("AUDIO", true) && !a["URI"].isNullOrBlank()) {
-                        audio += Audio(
-                            group = a["GROUP-ID"].orEmpty(),
-                            uri = resolve(baseUrl, a["URI"]!!),
-                            isDefault = a["DEFAULT"].equals("YES", true),
-                        )
-                    }
-                }
-                line.startsWith("#EXT-X-STREAM-INF:") -> pendingInf = parseAttrs(line.substringAfter(":"))
+                line.startsWith("#EXT-X-STREAM-INF:") -> pendingInf = HlsAudioTracks.parseAttrs(line.substringAfter(":"))
                 line.isEmpty() || line.startsWith("#") -> Unit
                 pendingInf != null -> {
                     val a = pendingInf!!
@@ -225,6 +236,7 @@ object OfflineDownloader {
             }
         }
         if (variants.isEmpty()) throw IllegalStateException("ไม่พบคุณภาพวิดีโอใน playlist")
+        val audio = HlsAudioTracks.audiosIn(text).map { it.copy(uri = resolve(baseUrl, it.uri)) }
         return Master(variants, audio)
     }
 
@@ -262,7 +274,7 @@ object OfflineDownloader {
                 line.isEmpty() -> out.append('\n')
 
                 line.startsWith("#EXT-X-KEY:") -> {
-                    val attrs = parseAttrs(line.substringAfter(":"))
+                    val attrs = HlsAudioTracks.parseAttrs(line.substringAfter(":"))
                     val keyUri = attrs["URI"]
                     if (keyUri == null || attrs["METHOD"] == "NONE") {
                         out.append(line).append('\n')
@@ -275,7 +287,7 @@ object OfflineDownloader {
                 }
 
                 line.startsWith("#EXT-X-MAP:") -> {
-                    val attrs = parseAttrs(line.substringAfter(":"))
+                    val attrs = HlsAudioTracks.parseAttrs(line.substringAfter(":"))
                     val mapUri = attrs["URI"]
                     if (mapUri == null) {
                         out.append(line).append('\n')
@@ -305,22 +317,39 @@ object OfflineDownloader {
         return PlaylistStats(fileName, index)
     }
 
-    private fun writeMaster(dir: File, variant: Variant, hasAudio: Boolean, quality: String) {
+    private fun writeMaster(dir: File, variant: Variant, audio: HlsAudioTracks.Audio?, quality: String) {
         val sb = StringBuilder()
         sb.append("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n")
-        if (hasAudio) {
-            sb.append("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"ไทย\",DEFAULT=YES,AUTOSELECT=YES,URI=\"audio.m3u8\"\n")
+        if (audio != null) {
+            sb.append(audioMediaLine(audio)).append('\n')
         }
         val codecs = variant.codecs.ifBlank {
-            if (hasAudio) "avc1.64001f,mp4a.40.2" else "avc1.64001f"
+            if (audio != null) "avc1.64001f,mp4a.40.2" else "avc1.64001f"
         }
         val res = if (variant.width > 0 && variant.height > 0) ",RESOLUTION=${variant.width}x${variant.height}" else ""
-        val audioAttr = if (hasAudio) ",AUDIO=\"aud\"" else ""
+        val audioAttr = if (audio != null) ",AUDIO=\"aud\"" else ""
         val bw = variant.bandwidth.takeIf { it > 0 } ?: 2_000_000L
         sb.append("#EXT-X-STREAM-INF:BANDWIDTH=$bw,CODECS=\"$codecs\"$res$audioAttr\n")
         sb.append("video.m3u8\n")
         File(dir, "master.m3u8").writeText(sb.toString())
         File(dir, ".ytnx").writeText("$quality\n")
+    }
+
+    /** master สำหรับไฟล์ "เสียงเท่านั้น": variant เดียวที่เป็น audio playlist */
+    private fun writeAudioOnlyMaster(dir: File, audio: HlsAudioTracks.Audio) {
+        val sb = StringBuilder()
+        sb.append("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n")
+        sb.append("#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS=\"mp4a.40.2\"\n")
+        sb.append("audio.m3u8\n")
+        File(dir, "master.m3u8").writeText(sb.toString())
+        File(dir, ".ytnx").writeText("${YtnxSettings.AUDIO_ONLY}\n")
+    }
+
+    /** บรรทัด #EXT-X-MEDIA ของเสียงในเครื่อง — เก็บชื่อ/ภาษาเดิมไว้ให้เห็นว่าเป็น "ต้นฉบับ" */
+    private fun audioMediaLine(audio: HlsAudioTracks.Audio): String {
+        val name = audio.name.ifBlank { "เสียงต้นฉบับ" }.replace("\"", "")
+        val lang = if (audio.language.isNotBlank()) ",LANGUAGE=\"${audio.language}\"" else ""
+        return "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"$name\"$lang,DEFAULT=YES,AUTOSELECT=YES,URI=\"audio.m3u8\""
     }
 
     // ---------- http ----------
@@ -375,32 +404,6 @@ object OfflineDownloader {
         if (candidate.startsWith("http://") || candidate.startsWith("https://")) return candidate
         val base = baseUrl.substringBefore('?')
         return base.substringBeforeLast('/') + "/" + candidate
-    }
-
-    private fun parseAttrs(input: String): Map<String, String> {
-        val out = HashMap<String, String>()
-        var i = 0
-        val s = input
-        while (i < s.length) {
-            val eq = s.indexOf('=', i)
-            if (eq < 0) break
-            val key = s.substring(i, eq).trim().trimStart(',')
-            var j = eq + 1
-            var value: String
-            if (j < s.length && s[j] == '"') {
-                val end = s.indexOf('"', j + 1)
-                value = if (end < 0) s.substring(j + 1) else s.substring(j + 1, end)
-                i = if (end < 0) s.length else end + 1
-            } else {
-                var end = s.indexOf(',', j)
-                if (end < 0) end = s.length
-                value = s.substring(j, end)
-                i = end
-            }
-            if (key.isNotEmpty()) out[key.trim().uppercase()] = value
-            while (i < s.length && (s[i] == ',' || s[i] == ' ')) i++
-        }
-        return out
     }
 
     fun humanSize(bytes: Long): String = when {

@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.ParsingLoadable
+import java.io.ByteArrayInputStream
 import java.io.InputStream
 
 /**
@@ -30,6 +31,9 @@ import java.io.InputStream
  *
  * วิธี: ห่อ playlist parser แล้วตัด variant ที่ codecs เป็น vp8/vp09/av01 ออก
  * ถ้าตัดหมด (คลิปที่มีแต่ VP9) จะคืนของเดิมทั้งก้อน ไม่ให้เล่นไม่ได้เลย
+ *
+ * พร้อมกันนั้นก็ตัดเสียงพากย์อัตโนมัติ (auto-dub) ออกจาก master ด้วย — YouTube ตั้ง
+ * DEFAULT=NO ให้ทุกแทร็ก แล้วตัวเล่นจะหยิบตัวแรก (อังกฤษ) แทนต้นฉบับ (ดู [HlsAudioTracks])
  */
 @OptIn(markerClass = [UnstableApi::class])
 class YtnxMediaSourceFactory(context: Context) : MediaSource.Factory {
@@ -86,7 +90,21 @@ internal class AvcOnlyPlaylistParserFactory(
     ) : ParsingLoadable.Parser<HlsPlaylist> {
 
         override fun parse(uri: Uri, inputStream: InputStream): HlsPlaylist {
-            val playlist = delegate.parse(uri, inputStream)
+            // อ่านเป็นข้อความก่อน เพื่อตัดแทร็กเสียงพากย์ออกจาก master ได้ตรง ๆ
+            // (Media3 HLS ไม่เปิดเผย YT-EXT-XTAGS ใน HlsMultivariantPlaylist)
+            val text = inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val filteredText = HlsAudioTracks.withoutDubbed(text)
+            if (filteredText != text) {
+                android.util.Log.d(
+                    "ytnx",
+                    "ตัดเสียงพากย์อัตโนมัติ — เหลือ " +
+                        HlsAudioTracks.audiosIn(filteredText).joinToString { "${it.language}/${it.name}" },
+                )
+            }
+            val playlist = delegate.parse(
+                uri,
+                ByteArrayInputStream(filteredText.toByteArray(Charsets.UTF_8)),
+            )
             if (playlist !is HlsMultivariantPlaylist) return playlist
             val kept = playlist.variants.filter { isPlayableCodec(it.format.codecs) }
             // ตัดหมด หรือไม่ได้ตัดอะไรเลย → คืนของเดิม (ไม่แตะ)

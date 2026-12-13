@@ -119,3 +119,21 @@
 - บั๊กแฝง: `parseFormats()` `substringBefore(";")` ทำให้กรอง VP9 ใน `bestPlayable()` ไม่ทำงาน · HLS มี AVC+VP9 · muxed=0 จาก VISIONOS
 - UI: fullscreen แนวนอนไม่ immersive, หมุนจอเพลเยอร์เลย์เอาต์เพี้ยน, placeholder ค้นหาซ้อน
 - หมายเหตุ: บนเครื่อง Infinix ตอนนี้เป็น **release APK** (sign ด้วย ~/.android/debug.keystore, versionCode 8) ที่ build จาก working tree — กลับเป็น debug ได้ด้วย `adb install -r app/build/outputs/apk/phone/debug/app-phone-debug.apk`
+
+## 11 ธ.ค. 2026 บ่าย — v0.4-m5 (commit 82ffa1e) แก้ครบ P0-P3
+- **ผลวัดบนเครื่องจริง**: cold start debug m4 5.2 วิ → release m5 **0.49-0.75 วิ** (R8 + ย้าย init ออก main) · APK 14→2.3 MB · เน็ตตัดแล้วเปิดคืน → **เล่นต่อเองภายใน ~4 วิ** จากตำแหน่งเดิม · decoder เป็น `c2.mtk.avc.decoder` (HLS กรอง VP9/AV1 ที่ `player/YtnxMediaSourceFactory.kt`)
+- ทดสอบแล้ว: fullscreen immersive เต็มจอจริง ออกแล้วบาร์กลับ, ฟีด/ค้นหา/เล่น/เบื้องหลังปกติ ไม่ crash
+- **ยังไม่ได้ทดสอบ 1 จุด**: edit สุดท้ายย้าย resizeMode ไป `LaunchedEffect(isFullscreen, playerView)` — ตั้งใจแก้อาการ "ออกจาก fullscreen แล้วภาพยังถูก zoom" · build debug ผ่านแล้วแต่ยังไม่ได้ติดตั้ง/เช็กบนเครื่อง
+- **เครื่อง Infinix ตอนนี้**: ติดตั้ง **release 0.4-m5** (sign debug key) ที่ build ก่อน edit สุดท้าย · ข้อมูลผู้ใช้ครบ
+- APK ทุกเวอร์ชันเก็บใน `dist/` (gitignore): m4 debug/release, m5 debug/release · ก่อนแก้มี branch `backup/pre-qa-2026-12-11` และ `wip/pre-qa-2026-12-11` + patch `dist/wip-2026-12-11-before-qa.patch`
+- **ยังไม่ push** — commit ใหม่ 3 อันอยู่ local (b3d1145 channel, 89349ae qa, 82ffa1e fix)
+- เหลืองาน: เช็ก resizeMode ตอนออก fullscreen, พิจารณา baseline profile (ตอนนี้เร็วพอแล้ว), muxed=0 จาก VISIONOS → fallback ไม่มีเสียง (ยังไม่ merge audio)
+
+## 13 ธ.ค. 2026 — v0.4-m6: เสียงต้นฉบับ + คุณภาพดาวน์โหลด + เมนูในคลัง + แก้ ANR
+- **เสียงอัตโนมัติ (dubbed-auto) ถูกเลือกเป็นค่าเริ่มต้น**: master HLS ของคลิป multi-audio เรียง `NAME="American English - dubbed-auto"` ก่อน `NAME="ไทย - original"` ทั้งคู่ `DEFAULT=NO` → ดาวน์โหลด/media3 หยิบตัวแรก = อังกฤษ
+- แก้: `player/HlsAudioTracks.kt` ใหม่ (ถอด `YT-EXT-XTAGS` base64 protobuf → `original`/`dubbed-auto`, fallback ชื่อมี `original`/`dubbed`) · `YtnxMediaSourceFactory.FilteringParser` เขียน master ใหม่ก่อนป้อน media3 (`withoutDubbed`) · `OfflineDownloader` ใช้ `pickOriginal` + เขียน master ในเครื่องด้วย `NAME`/`LANGUAGE` จริง · unit test `player/src/test/.../HlsAudioTracksTest.kt` 5 เคสผ่าน
+- **คุณภาพดาวน์โหลด**: ค่าเริ่มต้น 720p → **360p** (migrate ครั้งเดียวด้วย `settings_quality_default_v2`) + เพิ่มตัวเลือก **"เสียงเท่านั้น"** (`OfflineDownloader.download(audioOnly=true)` เขียน master แบบ audio-only, เก็บ `.ytnx` ไว้แสดงผล)
+- **คลัง > ออฟไลน์/ประวัติ**: ทุกแถวมีปุ่ม ⋮ เปิดเมนู `VideoActionDialog` (เล่นทันที / เล่นถัดไป / เพิ่มเข้าคิวเล่น / ดูช่อง / เพิ่มในเพลย์ลิสต์ / ลบ) — ลบเปลี่ยนชื่อตามที่มา ("ลบออกจากเครื่อง" / "ลบออกจากประวัติ")
+- **ANR ตอนลบ/วัดพื้นที่ (สาเหตุจริง)**: `OfflineDownloader.delete()` + `totalBytes()` เดินไฟล์หลายพัน segment บน main thread → "Input dispatching timed out" (trace `/data/anr/anr_2026-12-12-16-36-58-057`) · แก้เป็น `deleteOfflineInBackground()` + `refreshStorageBytes()` (thread + `storageBytes` ผ่าน `runOnUiThread`) — ทดสอบลบบนเครื่องจริงแล้วแอปไม่ค้าง
+- ทดสอบ Infinix X6532: ดาวน์โหลด `78uURXI_MQI` → `master.m3u8` มี `NAME="ไทย - original",LANGUAGE="th"` (ยืนยันด้วย `run-as`) · คลัง 20 รายการ เมนู ⋮ ใช้งานได้ · เล่นออฟไลน์ได้ใน release build · เพิ่ม "ดูภายหลัง" 7→8 สำเร็จ · `session_queue_json` มีคลิปที่เพิ่มจากคลัง
+- versionCode 10 / versionName 0.4-m6 · APK: `dist/ytnx-0.4-m6-phone-release-debugkey.apk`

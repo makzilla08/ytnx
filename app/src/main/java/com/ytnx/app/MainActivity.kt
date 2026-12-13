@@ -371,19 +371,19 @@ class MainActivity : ComponentActivity() {
                         downloadJobs[id]?.set(true)
                     },
                     onDeleteDownload = { item ->
-                        OfflineDownloader.delete(this, item.video.id)
+                        // ลบไฟล์หลายร้อย segment = งาน I/O หนัก → เอาออกจากลิสต์ทันที แล้วลบเบื้องหลัง
                         downloads = downloads.filterNot { it.video.id == item.video.id }
                         YtnxStore.downloads = downloads
-                        storageBytes = OfflineDownloader.totalBytes(this)
+                        deleteOfflineInBackground(setOf(item.video.id))
                     },
                     storageBytes = storageBytes,
                     onDeleteAllDownloads = {
-                        downloads.filter { it.state != DownloadState.RUNNING }.forEach {
-                            OfflineDownloader.delete(this, it.video.id)
-                        }
+                        val ids = downloads.filter { it.state != DownloadState.RUNNING }
+                            .map { it.video.id }
+                            .toSet()
                         downloads = downloads.filter { it.state == DownloadState.RUNNING }
                         YtnxStore.downloads = downloads
-                        storageBytes = OfflineDownloader.totalBytes(this)
+                        deleteOfflineInBackground(ids)
                     },
                     onSettingsChange = { updated ->
                         settings = updated
@@ -1103,6 +1103,31 @@ class MainActivity : ComponentActivity() {
 
     // ---------------- downloads ----------------
 
+    /**
+     * ลบไฟล์ออฟไลน์ + วัดพื้นที่ใหม่ใน background thread
+     * (ลบ segment หลายร้อยไฟล์บน main thread = ANR: "Input dispatching timed out" 12 ธ.ค. 2026)
+     */
+    private fun deleteOfflineInBackground(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        thread(name = "yt-offline-delete") {
+            ids.forEach { id -> runCatching { OfflineDownloader.delete(this, id) } }
+            val bytes = runCatching { OfflineDownloader.totalBytes(this) }.getOrDefault(0L)
+            runOnUiThread { storageBytes = bytes }
+        }
+    }
+
+    /**
+     * วัดพื้นที่ไฟล์ออฟไลน์ใน background แล้วอัปเดต UI
+     * ห้ามเรียกตรง ๆ บน main thread: มี segment หลายหมื่นไฟล์ → ANR "Input dispatching timed out"
+     * (เจอจริงบน Infinix 13 ธ.ค. 2026 หลังดาวน์โหลดเสร็จ/กดลบในคลัง)
+     */
+    private fun refreshStorageBytes() {
+        thread(name = "yt-offline-size") {
+            val bytes = runCatching { OfflineDownloader.totalBytes(this) }.getOrDefault(0L)
+            runOnUiThread { storageBytes = bytes }
+        }
+    }
+
     private fun startDownload(video: VideoItem) {
         if (downloads.any { it.video.id == video.id && it.state != DownloadState.FAILED && it.state != DownloadState.INTERRUPTED }) return
         val cancel = AtomicBoolean(false)
@@ -1129,15 +1154,19 @@ class MainActivity : ComponentActivity() {
                     channel = result.author.ifBlank { video.channel },
                 )
                 var lastUpdate = 0L
+                val quality = settings.downloadQuality
                 val dl = OfflineDownloader.download(
                     context = this,
                     video = merged,
                     hlsUrl = hls,
-                    maxWidth = when (settings.downloadQuality) {
+                    maxWidth = when (quality) {
+                        "360p" -> 640
                         "480p" -> 854
+                        "720p" -> 1280
                         "1080p" -> 1920
-                        else -> 1280
+                        else -> 640
                     },
+                    audioOnly = quality == YtnxSettings.AUDIO_ONLY,
                     cancelled = cancel,
                 ) { progress, text ->
                     val now = System.currentTimeMillis()
@@ -1168,14 +1197,14 @@ class MainActivity : ComponentActivity() {
                         } else it
                     }
                     YtnxStore.downloads = downloads
-                    storageBytes = OfflineDownloader.totalBytes(this)
+                    refreshStorageBytes()
                 }
             } catch (e: DownloadCancelled) {
                 runOnUiThread {
-                    OfflineDownloader.delete(this, video.id)
                     downloads = downloads.filterNot { it.video.id == video.id }
                     YtnxStore.downloads = downloads
                 }
+                deleteOfflineInBackground(setOf(video.id))
             } catch (e: Exception) {
                 Log.e(TAG, "download failed", e)
                 runOnUiThread {
@@ -1187,9 +1216,9 @@ class MainActivity : ComponentActivity() {
                             )
                         } else it
                     }
-                    OfflineDownloader.delete(this, video.id)
                     YtnxStore.downloads = downloads
                 }
+                deleteOfflineInBackground(setOf(video.id))
             } finally {
                 downloadJobs.remove(video.id)
             }

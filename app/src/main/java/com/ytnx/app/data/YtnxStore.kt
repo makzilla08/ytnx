@@ -29,8 +29,15 @@ data class YtnxSettings(
     val autoplayNext: Boolean = true,
     val keepScreenOn: Boolean = true,
     val saveHistory: Boolean = true,
-    val downloadQuality: String = "720p",
-)
+    val downloadQuality: String = DEFAULT_DOWNLOAD_QUALITY,
+) {
+    companion object {
+        /** ดาวน์โหลดเฉพาะเสียง (ไม่เก็บภาพ) — ประหยัดพื้นที่/เน็ต */
+        const val AUDIO_ONLY = "เสียงเท่านั้น"
+        const val DEFAULT_DOWNLOAD_QUALITY = "360p"
+        val DOWNLOAD_QUALITIES = listOf(AUDIO_ONLY, "360p", "480p", "720p", "1080p")
+    }
+}
 
 /**
  * ที่เก็บสถานะถาวรของแอป (SharedPreferences + JSON)
@@ -52,6 +59,7 @@ object YtnxStore {
     private const val KEY_KEEP_SCREEN = "settings_keep_screen"
     private const val KEY_SAVE_HISTORY = "settings_save_history"
     private const val KEY_DOWNLOAD_QUALITY = "settings_download_quality"
+    private const val KEY_QUALITY_DEFAULT_V2 = "settings_quality_default_v2"
 
     private const val HISTORY_LIMIT = 200
     private val lock = Any()
@@ -63,6 +71,15 @@ object YtnxStore {
         if (prefs != null) return
         appContext = context.applicationContext
         prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        // 13 ธ.ค. 2026: ค่าเริ่มต้นคุณภาพดาวน์โหลดเปลี่ยน 720p → 360p (ประหยัดเน็ต/พื้นที่)
+        // ทำครั้งเดียวต่อเครื่อง — หลังจากนี้ผู้ใช้เลือกเองได้ตามปกติ
+        val p = prefs ?: return
+        if (!p.getBoolean(KEY_QUALITY_DEFAULT_V2, false)) {
+            p.edit()
+                .putString(KEY_DOWNLOAD_QUALITY, YtnxSettings.DEFAULT_DOWNLOAD_QUALITY)
+                .putBoolean(KEY_QUALITY_DEFAULT_V2, true)
+                .apply()
+        }
     }
 
     private fun p(): SharedPreferences =
@@ -229,7 +246,8 @@ object YtnxStore {
             autoplayNext = p().getBoolean(KEY_AUTOPLAY, true),
             keepScreenOn = p().getBoolean(KEY_KEEP_SCREEN, true),
             saveHistory = p().getBoolean(KEY_SAVE_HISTORY, true),
-            downloadQuality = p().getString(KEY_DOWNLOAD_QUALITY, "720p") ?: "720p",
+            downloadQuality = p().getString(KEY_DOWNLOAD_QUALITY, YtnxSettings.DEFAULT_DOWNLOAD_QUALITY)
+                ?: YtnxSettings.DEFAULT_DOWNLOAD_QUALITY,
         )
         set(value) {
             p().edit()

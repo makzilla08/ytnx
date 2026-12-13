@@ -162,6 +162,15 @@ fun AppScreen(
     var playlistTargetVideo by remember { mutableStateOf<VideoItem?>(null) }
     var activeQueue by remember { PersistedState(YtnxStore.sessionQueue) { YtnxStore.sessionQueue = it } }
     var actionMenuVideo by remember { mutableStateOf<VideoItem?>(null) }
+    var actionMenuDelete by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var actionMenuDeleteLabel by remember { mutableStateOf("") }
+
+    /** เปิดเมนูตัวเลือกของการ์ด — ปุ่ม "ลบ" ต่างกันตามที่มา (ออฟไลน์/ประวัติ) */
+    fun openActionMenu(video: VideoItem, deleteLabel: String = "", onDelete: (() -> Unit)? = null) {
+        actionMenuVideo = video
+        actionMenuDeleteLabel = deleteLabel
+        actionMenuDelete = onDelete
+    }
 
     fun openChannelScreen(video: VideoItem) {
         openChannel = video
@@ -332,7 +341,7 @@ fun AppScreen(
                     onAddToPlaylist = { playlistTargetVideo = currentVideo },
                     onSkipNext = { advanceQueue() },
                     onRemoveFromQueue = { id -> activeQueue = activeQueue.filterNot { it.id == id } },
-                    onOpenMenu = { actionMenuVideo = it },
+                    onOpenMenu = { openActionMenu(it) },
                     onPlayRelated = { onPlayVideo(it) },
                     onOpenChannel = { openChannelScreen(it) },
                     bindPlayerView = onBindPlayerView,
@@ -358,7 +367,7 @@ fun AppScreen(
                         onPlayVideo(it)
                         showFullPlayer = true
                     },
-                    onOpenMenu = { actionMenuVideo = it },
+                    onOpenMenu = { openActionMenu(it) },
                     onOpenChannel = { openChannelScreen(it) },
                 )
             } else if (showSearchScreen) {
@@ -406,7 +415,7 @@ fun AppScreen(
                         },
                         onDownload = { startDownload(it) },
                         onAddToPlaylist = { playlistTargetVideo = it },
-                        onOpenMenu = { actionMenuVideo = it },
+                        onOpenMenu = { openActionMenu(it) },
                         onOpenSettings = { showSettings = true },
                         onOpenChannel = { openChannelScreen(it) },
                     )
@@ -429,7 +438,7 @@ fun AppScreen(
                             onPlayVideo(it)
                             showFullPlayer = true
                         },
-                        onOpenMenu = { actionMenuVideo = it },
+                        onOpenMenu = { openActionMenu(it) },
                         onOpenChannel = { openChannelScreen(it) },
                     )
                     2 -> PhonePlaylistScreen(
@@ -465,11 +474,15 @@ fun AppScreen(
                             showFullPlayer = true
                         },
                         onCancelDownload = { onCancelDownload(it) },
-                        onRemoveDownload = { onDeleteDownload(it) },
                         storageBytes = storageBytes,
                         onDeleteAll = onDeleteAllDownloads,
                         onClearHistory = onClearHistory,
-                        onDeleteHistory = onDeleteHistory,
+                        onOpenHistoryMenu = { video ->
+                            openActionMenu(video, "ลบออกจากประวัติ") { onDeleteHistory(video.id) }
+                        },
+                        onOpenOfflineMenu = { item ->
+                            openActionMenu(item.video, "ลบออกจากเครื่อง") { onDeleteDownload(item) }
+                        },
                     )
                 }
             }
@@ -507,7 +520,10 @@ fun AppScreen(
         val target = actionMenuVideo!!
         VideoActionDialog(
             video = target,
-            onDismiss = { actionMenuVideo = null },
+            onDismiss = {
+                actionMenuVideo = null
+                actionMenuDelete = null
+            },
             onPlayNow = {
                 actionMenuVideo = null
                 onPlayVideo(target)
@@ -532,6 +548,15 @@ fun AppScreen(
             onOpenChannel = {
                 actionMenuVideo = null
                 openChannelScreen(target)
+            },
+            showDownload = downloads.none { it.video.id == target.id && it.state != DownloadState.FAILED },
+            deleteLabel = actionMenuDeleteLabel,
+            onDelete = actionMenuDelete?.let { fn ->
+                {
+                    fn()
+                    actionMenuVideo = null
+                    actionMenuDelete = null
+                }
             },
         )
     }
@@ -785,9 +810,9 @@ private fun PhoneLibraryScreen(
     onDeleteAll: () -> Unit,
     onPlay: (VideoItem) -> Unit,
     onCancelDownload: (String) -> Unit,
-    onRemoveDownload: (OfflineItem) -> Unit,
     onClearHistory: () -> Unit,
-    onDeleteHistory: (String) -> Unit,
+    onOpenOfflineMenu: (OfflineItem) -> Unit,
+    onOpenHistoryMenu: (VideoItem) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(
@@ -869,14 +894,14 @@ private fun PhoneLibraryScreen(
                                     ),
                                     contentDescription = item.video.title,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
+                                    modifier = Modifier.width(104.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
                                 )
-                                Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                Column(modifier = Modifier.weight(1f).padding(horizontal = 10.dp)) {
                                     Text(item.video.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
                                     Text(
                                         text = when (item.state) {
                                             DownloadState.RUNNING -> "กำลังดาวน์โหลด ${(item.progress * 100).toInt()}% · ${item.sizeLabel}"
-                                            DownloadState.DONE -> "${item.quality} · ${item.sizeLabel} · เล่นได้แม้ไม่มีเน็ต"
+                                            DownloadState.DONE -> "${item.quality} · ${item.sizeLabel} · พร้อมเล่นออฟไลน์"
                                             DownloadState.INTERRUPTED -> "โหลดไม่จบ — แตะ ⬇ ที่การ์ดเพื่อโหลดใหม่"
                                             DownloadState.FAILED -> "ล้มเหลว: ${item.error ?: "ไม่ทราบสาเหตุ"}"
                                         },
@@ -891,8 +916,8 @@ private fun PhoneLibraryScreen(
                                         Icon(Icons.Default.Close, contentDescription = "ยกเลิก", tint = TextSecondary)
                                     }
                                 } else {
-                                    IconButton(onClick = { onRemoveDownload(item) }) {
-                                        Icon(Icons.Default.DeleteOutline, contentDescription = "ลบ", tint = TextSecondary)
+                                    IconButton(onClick = { onOpenOfflineMenu(item) }) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "ตัวเลือก", tint = TextSecondary)
                                     }
                                 }
                             }
@@ -955,8 +980,8 @@ private fun PhoneLibraryScreen(
                                     modifier = Modifier.padding(top = 2.dp),
                                 )
                             }
-                            IconButton(onClick = { onDeleteHistory(entry.video.id) }) {
-                                Icon(Icons.Default.Close, contentDescription = "ลบออกจากประวัติ", tint = TextSecondary)
+                            IconButton(onClick = { onOpenHistoryMenu(entry.video) }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "ตัวเลือก", tint = TextSecondary)
                             }
                         }
                     }
@@ -990,17 +1015,20 @@ private fun SettingsDialog(
                 }
                 Spacer(Modifier.height(10.dp))
                 Text("คุณภาพดาวน์โหลด", color = TextSecondary, fontSize = 12.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                    listOf("480p", "720p", "1080p").forEach { q ->
-                        val selected = draft.downloadQuality == q
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (selected) TextPrimary else BgElevated)
-                                .clickable { draft = draft.copy(downloadQuality = q) }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
-                        ) {
-                            Text(q, color = if (selected) BgBase else TextSecondary, fontSize = 12.sp)
+                // 5 ตัวเลือก — แบ่ง 2 แถวไม่ให้ล้นจอมือถือ
+                YtnxSettings.DOWNLOAD_QUALITIES.chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        row.forEach { q ->
+                            val selected = draft.downloadQuality == q
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (selected) TextPrimary else BgElevated)
+                                    .clickable { draft = draft.copy(downloadQuality = q) }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                            ) {
+                                Text(q, color = if (selected) BgBase else TextSecondary, fontSize = 12.sp)
+                            }
                         }
                     }
                 }
@@ -2001,6 +2029,11 @@ private fun VideoActionDialog(
     onAddToPlaylist: () -> Unit,
     onDownload: () -> Unit,
     onOpenChannel: () -> Unit,
+    /** คลิปที่ดาวน์โหลดไว้แล้วไม่ต้องโชว์ปุ่มดาวน์โหลดซ้ำ */
+    showDownload: Boolean = true,
+    /** ปุ่มลบ — แสดงเฉพาะตอนเปิดเมนูจากคลัง (ออฟไลน์/ประวัติ) */
+    deleteLabel: String = "",
+    onDelete: (() -> Unit)? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2013,7 +2046,10 @@ private fun VideoActionDialog(
                 ActionMenuRow("➕  เพิ่มเข้าคิวเล่น", onAddToQueue)
                 ActionMenuRow("📺  ดูช่อง ${video.channel}", onOpenChannel)
                 ActionMenuRow("📋  เพิ่มในเพลย์ลิสต์", onAddToPlaylist)
-                ActionMenuRow("⬇  ดาวน์โหลดไว้ออฟไลน์", onDownload)
+                if (showDownload) ActionMenuRow("⬇  ดาวน์โหลดไว้ออฟไลน์", onDownload)
+                if (onDelete != null && deleteLabel.isNotBlank()) {
+                    ActionMenuRow("🗑  $deleteLabel", onDelete)
+                }
             }
         },
         confirmButton = {
