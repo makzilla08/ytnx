@@ -1,6 +1,7 @@
 package com.ytnx.app.data
 
 import android.content.Context
+import com.ytnx.app.i18n.Lang
 import com.ytnx.app.ui.model.VideoItem
 import com.ytnx.player.HlsAudioTracks
 import okhttp3.OkHttpClient
@@ -9,7 +10,7 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-class DownloadCancelled : Exception("ยกเลิกการดาวน์โหลดแล้ว")
+class DownloadCancelled : Exception(Lang.tl("ยกเลิกการดาวน์โหลดแล้ว", "Download cancelled"))
 
 data class DownloadResult(
     val folder: String,
@@ -120,20 +121,20 @@ object OfflineDownloader {
         try {
             val masterText = getText(hlsUrl)
             val master = parseMaster(masterText, hlsUrl)
-            onProgress(0.02f, "เลือกคุณภาพ")
+            onProgress(0.02f, Lang.tl("เลือกคุณภาพ", "Select a quality"))
 
             if (audioOnly) {
                 val audio = HlsAudioTracks.pickOriginal(master.audio, null)
-                    ?: throw IllegalStateException("คลิปนี้ไม่มีแทร็กเสียงแยกให้โหลด")
-                android.util.Log.i("ytnx", "ดาวน์โหลดเฉพาะเสียง: ${audio.name} (${audio.language})")
+                    ?: throw IllegalStateException(Lang.tl("คลิปนี้ไม่มีแทร็กเสียงแยกให้โหลด", "This video has no separate audio track to download"))
+                android.util.Log.i("ytnx", Lang.tl("ดาวน์โหลดเฉพาะเสียง: ${audio.name} (${audio.language})", "Downloading audio only: ${audio.name} (${audio.language})"))
                 var audioBytes = 0L
                 val stats = downloadPlaylist(audio.uri, dir, "audio", cancelled) { b ->
                     audioBytes += b
-                    onProgress(0.05f + 0.9f * (audioBytes.toFloat() / 8_000_000f), "เสียง ${humanSize(audioBytes)}")
+                    onProgress(0.05f + 0.9f * (audioBytes.toFloat() / 8_000_000f), Lang.tl("เสียง ${humanSize(audioBytes)}", "Audio ${humanSize(audioBytes)}"))
                 }
                 writeAudioOnlyMaster(dir, audio)
                 saveThumbnail(video.thumbnailUrl, File(dir, "thumb.jpg"))
-                onProgress(1f, "เสร็จแล้ว")
+                onProgress(1f, Lang.tl("เสร็จแล้ว", "Finished"))
                 return DownloadResult(
                     folder = dir.name,
                     quality = YtnxSettings.AUDIO_ONLY,
@@ -154,13 +155,13 @@ object OfflineDownloader {
 
             fun step() {
                 done++
-                onProgress(0.05f + 0.9f * (done.toFloat() / totalUnits), "ดาวน์โหลด ${done}/${totalUnits}")
+                onProgress(0.05f + 0.9f * (done.toFloat() / totalUnits), Lang.tl("ดาวน์โหลด ${done}/${totalUnits}", "Downloading ${done}/${totalUnits}"))
             }
 
             if (audio != null) {
                 val r = downloadPlaylist(audio.uri, dir, "audio", cancelled) { b ->
                     bytes += b
-                    onProgress(0.05f + 0.9f * (done.toFloat() / totalUnits), "เสียง ${humanSize(bytes)}")
+                    onProgress(0.05f + 0.9f * (done.toFloat() / totalUnits), Lang.tl("เสียง ${humanSize(bytes)}", "Audio ${humanSize(bytes)}"))
                 }
                 segments += r.segments
                 step()
@@ -168,7 +169,7 @@ object OfflineDownloader {
 
             val videoStats = downloadPlaylist(variant.uri, dir, "video", cancelled) { b ->
                 bytes += b
-                onProgress(0.05f + 0.9f * (done.toFloat() / totalUnits), "วิดีโอ ${humanSize(bytes)}")
+                onProgress(0.05f + 0.9f * (done.toFloat() / totalUnits), Lang.tl("วิดีโอ ${humanSize(bytes)}", "Video ${humanSize(bytes)}"))
             }
             segments += videoStats.segments
             step()
@@ -176,7 +177,7 @@ object OfflineDownloader {
             val quality = if (variant.height > 0) "${variant.height}p" else "auto"
             writeMaster(dir, variant, audio, quality)
             saveThumbnail(video.thumbnailUrl, File(dir, "thumb.jpg"))
-            onProgress(1f, "เสร็จแล้ว")
+            onProgress(1f, Lang.tl("เสร็จแล้ว", "Finished"))
 
             return DownloadResult(
                 folder = dir.name,
@@ -235,7 +236,7 @@ object OfflineDownloader {
                 }
             }
         }
-        if (variants.isEmpty()) throw IllegalStateException("ไม่พบคุณภาพวิดีโอใน playlist")
+        if (variants.isEmpty()) throw IllegalStateException(Lang.tl("ไม่พบคุณภาพวิดีโอใน playlist", "No video quality found in the playlist"))
         val audio = HlsAudioTracks.audiosIn(text).map { it.copy(uri = resolve(baseUrl, it.uri)) }
         return Master(variants, audio)
     }
@@ -257,11 +258,11 @@ object OfflineDownloader {
     ): PlaylistStats {
         val text = getText(url)
         if (text.contains("#EXT-X-BYTERANGE")) {
-            throw IllegalStateException("สตรีมนี้ใช้ byte-range ซึ่งยังไม่รองรับ")
+            throw IllegalStateException(Lang.tl("สตรีมนี้ใช้ byte-range ซึ่งยังไม่รองรับ", "This stream uses byte-range, which isn't supported yet"))
         }
         val lines = text.lines()
         val total = lines.count { it.isNotBlank() && !it.trimStart().startsWith("#") }
-        if (total == 0) throw IllegalStateException("playlist ว่าง")
+        if (total == 0) throw IllegalStateException(Lang.tl("playlist ว่าง", "Empty playlist"))
 
         val out = StringBuilder()
         var index = 0
@@ -363,8 +364,8 @@ object OfflineDownloader {
     private fun getText(url: String): String {
         val req = Request.Builder().url(url).header("User-Agent", UA).build()
         http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code} — ดาวน์โหลดไม่สำเร็จ")
-            return resp.body?.string() ?: throw IllegalStateException("ไม่ได้รับข้อมูล playlist")
+            if (!resp.isSuccessful) throw IllegalStateException(Lang.tl("HTTP ${resp.code} — ดาวน์โหลดไม่สำเร็จ", "HTTP ${resp.code} — download failed"))
+            return resp.body?.string() ?: throw IllegalStateException(Lang.tl("ไม่ได้รับข้อมูล playlist", "No playlist data received"))
         }
     }
 
@@ -376,7 +377,7 @@ object OfflineDownloader {
                 val req = Request.Builder().url(url).header("User-Agent", UA).build()
                 http.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                    val body = resp.body ?: throw IllegalStateException("body ว่าง")
+                    val body = resp.body ?: throw IllegalStateException(Lang.tl("body ว่าง", "Empty body"))
                     target.outputStream().use { out ->
                         val buf = ByteArray(64 * 1024)
                         var read: Int

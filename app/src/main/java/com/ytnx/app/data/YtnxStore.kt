@@ -30,6 +30,8 @@ data class YtnxSettings(
     val keepScreenOn: Boolean = true,
     val saveHistory: Boolean = true,
     val downloadQuality: String = DEFAULT_DOWNLOAD_QUALITY,
+    /** "system" | "th" | "en" — ภาษาของ UI (ดู com.ytnx.app.ui.i18n.AppLanguage) */
+    val language: String = "system",
 ) {
     companion object {
         /** ดาวน์โหลดเฉพาะเสียง (ไม่เก็บภาพ) — ประหยัดพื้นที่/เน็ต */
@@ -60,6 +62,7 @@ object YtnxStore {
     private const val KEY_SAVE_HISTORY = "settings_save_history"
     private const val KEY_DOWNLOAD_QUALITY = "settings_download_quality"
     private const val KEY_QUALITY_DEFAULT_V2 = "settings_quality_default_v2"
+    private const val KEY_LANGUAGE = "settings_language"
 
     private const val HISTORY_LIMIT = 200
     private val lock = Any()
@@ -248,6 +251,7 @@ object YtnxStore {
             saveHistory = p().getBoolean(KEY_SAVE_HISTORY, true),
             downloadQuality = p().getString(KEY_DOWNLOAD_QUALITY, YtnxSettings.DEFAULT_DOWNLOAD_QUALITY)
                 ?: YtnxSettings.DEFAULT_DOWNLOAD_QUALITY,
+            language = p().getString(KEY_LANGUAGE, "system") ?: "system",
         )
         set(value) {
             p().edit()
@@ -255,6 +259,7 @@ object YtnxStore {
                 .putBoolean(KEY_KEEP_SCREEN, value.keepScreenOn)
                 .putBoolean(KEY_SAVE_HISTORY, value.saveHistory)
                 .putString(KEY_DOWNLOAD_QUALITY, value.downloadQuality)
+                .putString(KEY_LANGUAGE, value.language)
                 .apply()
         }
 

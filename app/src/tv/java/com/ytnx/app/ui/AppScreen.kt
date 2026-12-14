@@ -49,6 +49,8 @@ import com.ytnx.app.data.HistoryEntry
 import com.ytnx.app.data.OfflineDownloader
 import com.ytnx.app.data.YtnxSettings
 import com.ytnx.app.data.YtnxStore
+import com.ytnx.app.i18n.Lang
+import com.ytnx.app.i18n.LanguageSection
 import com.ytnx.app.ui.model.CustomTab
 import com.ytnx.app.ui.model.DownloadState
 import com.ytnx.app.ui.model.OfflineItem
@@ -196,7 +198,7 @@ fun AppScreen(
             }
             if (isLoadingStream) {
                 Text(
-                    text = statusMessage ?: "กำลังโหลด...",
+                    text = statusMessage ?: Lang.tl("กำลังโหลด...", "Loading..."),
                     color = TextPrimary,
                     fontSize = 16.sp,
                     modifier = Modifier.align(Alignment.Center).background(Color(0x99000000)).padding(14.dp),
@@ -278,10 +280,10 @@ fun AppScreen(
         Column(modifier = Modifier.fillMaxSize().padding(start = (if (sidebarVisible) 232.dp else 48.dp) + 8.dp, top = 20.dp, end = 32.dp, bottom = 18.dp)) {
             Text(
                 text = when {
-                    showSearch -> "ค้นหา"
-                    section == 1 -> "ประวัติการดู"
-                    section == 2 -> "ดาวน์โหลดออฟไลน์"
-                    else -> tabs.firstOrNull { it.id == selectedTabId }?.label ?: "หน้าแรก"
+                    showSearch -> Lang.tl("ค้นหา", "Search")
+                    section == 1 -> Lang.tl("ประวัติการดู", "Watch history")
+                    section == 2 -> Lang.tl("ดาวน์โหลดออฟไลน์", "Offline downloads")
+                    else -> tabs.firstOrNull { it.id == selectedTabId }?.label ?: Lang.tl("หน้าแรก", "Home")
                 },
                 color = TextPrimary,
                 fontSize = 22.sp,
@@ -298,19 +300,19 @@ fun AppScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        label = { Text("พิมพ์คำค้นหา แล้วกดค้นหา") },
+                        label = { Text(Lang.tl("พิมพ์คำค้นหา แล้วกดค้นหา", "Type a query and press search")) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
-                    TvButton("ค้นหา", primary = true) { if (searchQuery.isNotBlank()) onSearchQuery(searchQuery) }
+                    TvButton(Lang.tl("ค้นหา", "Search"), primary = true) { if (searchQuery.isNotBlank()) onSearchQuery(searchQuery) }
                 }
                 if (isSearching) {
-                    Text("กำลังค้นหา…", color = TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp))
+                    Text(Lang.tl("กำลังค้นหา…", "Searching…"), color = TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp))
                 }
                 TvGrid(
                     videos = searchResults,
                     onSelect = { playWithQueue(it, searchResults) },
-                    emptyText = if (isSearching) "" else "ยังไม่มีผลลัพธ์ — พิมพ์คำแล้วกดค้นหา",
+                    emptyText = if (isSearching) "" else Lang.tl("ยังไม่มีผลลัพธ์ — พิมพ์คำแล้วกดค้นหา", "No results yet — type a query and press search"),
                 )
             } else if (section == 1) {
                 val items = history.map { it.video }
@@ -321,12 +323,12 @@ fun AppScreen(
                         val entry = history.firstOrNull { it.video.id == v.id }
                         when {
                             entry == null -> null
-                            entry.hasResume -> "ดูค้างไว้ ${(entry.progress * 100).toInt()}%"
-                            else -> "ดูแล้ว"
+                            entry.hasResume -> Lang.tl("ดูค้างไว้ ${(entry.progress * 100).toInt()}%", "${(entry.progress * 100).toInt()}% watched")
+                            else -> Lang.tl("ดูแล้ว", "Watched")
                         }
                     },
-                    emptyText = "ยังไม่มีประวัติการดู",
-                    actionLabel = { v -> if (history.any { it.video.id == v.id }) "ลบออกจากประวัติ" else null },
+                    emptyText = Lang.tl("ยังไม่มีประวัติการดู", "No watch history yet"),
+                    actionLabel = { v -> if (history.any { it.video.id == v.id }) Lang.tl("ลบออกจากประวัติ", "Remove from history") else null },
                     onAction = { v -> onDeleteHistory(v.id) },
                 )
             } else if (section == 2) {
@@ -337,18 +339,18 @@ fun AppScreen(
                     subtitle = { v ->
                         downloads.firstOrNull { it.video.id == v.id }?.let { "${it.quality} · ${it.sizeLabel}" }
                     },
-                    emptyText = "ยังไม่มีวิดีโอออฟไลน์ — กดดาวน์โหลดจากมือถือก่อน",
-                    actionLabel = { "ลบไฟล์" },
+                    emptyText = Lang.tl("ยังไม่มีวิดีโอออฟไลน์ — กดดาวน์โหลดจากมือถือก่อน", "No offline videos yet — download from the phone first"),
+                    actionLabel = { Lang.tl("ลบไฟล์", "Delete file") },
                     onAction = { v -> downloads.firstOrNull { it.video.id == v.id }?.let(onDeleteDownload) },
                 )
             } else {
                 if (isLoadingFeed) {
-                    Text("กำลังโหลด…", color = TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp))
+                    Text(Lang.tl("กำลังโหลด…", "Loading…"), color = TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(bottom = 10.dp))
                 }
                 TvGrid(
                     videos = feedVideos,
                     onSelect = { playWithQueue(it, feedVideos) },
-                    emptyText = if (isLoadingFeed) "" else "ไม่พบคลิปในแท็บนี้ — ลองรีเฟรชหรือเปลี่ยนแท็บ",
+                    emptyText = if (isLoadingFeed) "" else Lang.tl("ไม่พบคลิปในแท็บนี้ — ลองรีเฟรชหรือเปลี่ยนแท็บ", "No videos in this tab — try refreshing or pick another tab"),
                     
                 )
             }
@@ -361,11 +363,11 @@ fun AppScreen(
         AlertDialog(
             onDismissRequest = { showAddTab = false },
             containerColor = BgSurface,
-            title = { Text("เพิ่มแท็บความสนใจ", color = TextPrimary) },
+            title = { Text(Lang.tl("เพิ่มแท็บความสนใจ", "Add interest tab"), color = TextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text("ชื่อแท็บ") }, singleLine = true)
-                    OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("คีย์เวิร์ด (ว่าง = ใช้ชื่อแท็บ)") }, singleLine = true)
+                    OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text(Lang.tl("ชื่อแท็บ", "Tab name")) }, singleLine = true)
+                    OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text(Lang.tl("คีย์เวิร์ด (ว่าง = ใช้ชื่อแท็บ)", "Keywords (blank = tab name)")) }, singleLine = true)
                 }
             },
             confirmButton = {
@@ -378,10 +380,10 @@ fun AppScreen(
                         showAddTab = false
                         onSelectTab(newTab)
                     }
-                }) { Text("เพิ่ม", color = AccentRed) }
+                }) { Text(Lang.tl("เพิ่ม", "Add"), color = AccentRed) }
             },
             dismissButton = {
-                TextButton(onClick = { showAddTab = false }) { Text("ยกเลิก", color = TextSecondary) }
+                TextButton(onClick = { showAddTab = false }) { Text(Lang.tl("ยกเลิก", "Cancel"), color = TextSecondary) }
             },
         )
     }
@@ -391,20 +393,24 @@ fun AppScreen(
         AlertDialog(
             onDismissRequest = { showSettings = false },
             containerColor = BgSurface,
-            title = { Text("ตั้งค่า", color = TextPrimary) },
+            title = { Text(Lang.tl("ตั้งค่า", "Settings"), color = TextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TvSettingSwitch("เล่นวิดีโอถัดไปอัตโนมัติ", draft.autoplayNext) {
+                    LanguageSection(selected = draft.language) { id ->
+                        draft = draft.copy(language = id)
+                        onSettingsChange(draft)
+                    }
+                    TvSettingSwitch(Lang.tl("เล่นวิดีโอถัดไปอัตโนมัติ", "Autoplay next video"), draft.autoplayNext) {
                         draft = draft.copy(autoplayNext = it)
                     }
-                    TvSettingSwitch("เปิดจอค้างระหว่างเล่น", draft.keepScreenOn) {
+                    TvSettingSwitch(Lang.tl("เปิดจอค้างระหว่างเล่น", "Keep the screen on while playing"), draft.keepScreenOn) {
                         draft = draft.copy(keepScreenOn = it)
                     }
-                    TvSettingSwitch("บันทึกประวัติการดู", draft.saveHistory) {
+                    TvSettingSwitch(Lang.tl("บันทึกประวัติการดู", "Save watch history"), draft.saveHistory) {
                         draft = draft.copy(saveHistory = it)
                     }
                     if (history.isNotEmpty()) {
-                        TextButton(onClick = { onClearHistory() }) { Text("ล้างประวัติทั้งหมด", color = AccentRed) }
+                        TextButton(onClick = { onClearHistory() }) { Text(Lang.tl("ล้างประวัติทั้งหมด", "Clear all history"), color = AccentRed) }
                     }
                 }
             },
@@ -412,10 +418,10 @@ fun AppScreen(
                 TextButton(onClick = {
                     onSettingsChange(draft)
                     showSettings = false
-                }) { Text("บันทึก", color = AccentRed) }
+                }) { Text(Lang.tl("บันทึก", "Save"), color = AccentRed) }
             },
             dismissButton = {
-                TextButton(onClick = { showSettings = false }) { Text("ปิด", color = TextSecondary) }
+                TextButton(onClick = { showSettings = false }) { Text(Lang.tl("ปิด", "Close"), color = TextSecondary) }
             },
         )
     }
@@ -428,7 +434,7 @@ private fun TvSettingSwitch(label: String, checked: Boolean, onChange: (Boolean)
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(label, color = TextPrimary, fontSize = 14.sp, modifier = Modifier.padding(end = 14.dp))
+        Text(label, color = TextPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f).padding(end = 14.dp))
         Switch(
             checked = checked,
             onCheckedChange = onChange,
@@ -483,12 +489,12 @@ private fun TvSidebar(
 
             LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
                 item {
-                    SidebarItem("🔍  ค้นหา", selected = false, onClick = onSelectSearch)
+                    SidebarItem(Lang.tl("🔍  ค้นหา", "🔍  Search"), selected = false, onClick = onSelectSearch)
                 }
                 item { SidebarDivider() }
                 item {
                     SidebarItem(
-                        label = "หน้าแรก",
+                        label = Lang.tl("หน้าแรก", "Home"),
                         selected = section == 0 && selectedTabId == "all",
                         onClick = onSelectHome,
                     )
@@ -501,15 +507,15 @@ private fun TvSidebar(
                     )
                 }
                 item {
-                    SidebarItem("+ แท็บใหม่", selected = false, onClick = onAddTab, dim = true)
+                    SidebarItem(Lang.tl("+ แท็บใหม่", "+ New tab"), selected = false, onClick = onAddTab, dim = true)
                 }
             }
 
             // ส่วนท้ายตรึงไว้ — การ์ดแท็บเยอะแค่ไหนก็ยังเข้าถึงได้ด้วย D-pad
             SidebarDivider()
-            SidebarItem("🕘  ประวัติ", selected = section == 1, onClick = onSelectHistory)
-            SidebarItem("⬇  ดาวน์โหลด", selected = section == 2, onClick = onSelectDownloads)
-            SidebarItem("⚙  ตั้งค่า", selected = false, onClick = onSelectSettings)
+            SidebarItem(Lang.tl("🕘  ประวัติ", "🕘  History"), selected = section == 1, onClick = onSelectHistory)
+            SidebarItem(Lang.tl("⬇  ดาวน์โหลด", "⬇  Downloads"), selected = section == 2, onClick = onSelectDownloads)
+            SidebarItem(Lang.tl("⚙  ตั้งค่า", "⚙  Settings"), selected = false, onClick = onSelectSettings)
         }
     }
 }
@@ -686,7 +692,7 @@ private fun RelatedOverlay(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("เนื้อหาเพิ่มเติม", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(Lang.tl("เนื้อหาเพิ่มเติม", "More content"), color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(top = 8.dp),

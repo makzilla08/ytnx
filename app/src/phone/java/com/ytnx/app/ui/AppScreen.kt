@@ -51,6 +51,9 @@ import com.ytnx.app.data.HistoryEntry
 import com.ytnx.app.data.OfflineDownloader
 import com.ytnx.app.data.YtnxSettings
 import com.ytnx.app.data.YtnxStore
+import com.ytnx.app.i18n.Lang
+import com.ytnx.app.i18n.LanguageSection
+import com.ytnx.app.i18n.qualityLabel
 import com.ytnx.app.ui.model.CustomTab
 import com.ytnx.app.ui.model.DownloadState
 import com.ytnx.app.ui.model.OfflineItem
@@ -239,8 +242,8 @@ fun AppScreen(
                         NavigationBarItem(
                             selected = bottomTab == 0,
                             onClick = { bottomTab = 0; showFullPlayer = false; openChannel = null },
-                            icon = { Icon(Icons.Default.Home, contentDescription = "หน้าแรก") },
-                            label = { Text("หน้าแรก", fontSize = 10.sp) },
+                            icon = { Icon(Icons.Default.Home, contentDescription = Lang.tl("หน้าแรก", "Home")) },
+                            label = { Text(Lang.tl("หน้าแรก", "Home"), fontSize = 9.sp, maxLines = 1, softWrap = false) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = TextPrimary,
                                 selectedTextColor = TextPrimary,
@@ -258,8 +261,8 @@ fun AppScreen(
                                 val q = selectedChannelFilter ?: subscribedChannels.firstOrNull().orEmpty()
                                 if (q.isNotBlank()) onSearchQuery(q)
                             },
-                            icon = { Icon(Icons.Default.Subscriptions, contentDescription = "การติดตาม") },
-                            label = { Text("การติดตาม", fontSize = 10.sp) },
+                            icon = { Icon(Icons.Default.Subscriptions, contentDescription = Lang.tl("การติดตาม", "Subscriptions")) },
+                            label = { Text(Lang.tl("การติดตาม", "Subscriptions"), fontSize = 9.sp, maxLines = 1, softWrap = false) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = TextPrimary,
                                 selectedTextColor = TextPrimary,
@@ -271,8 +274,8 @@ fun AppScreen(
                         NavigationBarItem(
                             selected = bottomTab == 2,
                             onClick = { bottomTab = 2; showFullPlayer = false; openChannel = null },
-                            icon = { Icon(Icons.Default.PlaylistPlay, contentDescription = "เพลย์ลิสต์") },
-                            label = { Text("เพลย์ลิสต์", fontSize = 10.sp) },
+                            icon = { Icon(Icons.Default.PlaylistPlay, contentDescription = Lang.tl("เพลย์ลิสต์", "Playlists")) },
+                            label = { Text(Lang.tl("เพลย์ลิสต์", "Playlists"), fontSize = 9.sp, maxLines = 1, softWrap = false) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = TextPrimary,
                                 selectedTextColor = TextPrimary,
@@ -294,10 +297,10 @@ fun AppScreen(
                                         }
                                     },
                                 ) {
-                                    Icon(Icons.Default.DownloadDone, contentDescription = "คลัง")
+                                    Icon(Icons.Default.DownloadDone, contentDescription = Lang.tl("คลัง", "Library"))
                                 }
                             },
-                            label = { Text("คลัง", fontSize = 10.sp) },
+                            label = { Text(Lang.tl("คลัง", "Library"), fontSize = 9.sp, maxLines = 1, softWrap = false) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = TextPrimary,
                                 selectedTextColor = TextPrimary,
@@ -478,10 +481,10 @@ fun AppScreen(
                         onDeleteAll = onDeleteAllDownloads,
                         onClearHistory = onClearHistory,
                         onOpenHistoryMenu = { video ->
-                            openActionMenu(video, "ลบออกจากประวัติ") { onDeleteHistory(video.id) }
+                            openActionMenu(video, Lang.tl("ลบออกจากประวัติ", "Remove from history")) { onDeleteHistory(video.id) }
                         },
                         onOpenOfflineMenu = { item ->
-                            openActionMenu(item.video, "ลบออกจากเครื่อง") { onDeleteDownload(item) }
+                            openActionMenu(item.video, Lang.tl("ลบออกจากเครื่อง", "Delete from device")) { onDeleteDownload(item) }
                         },
                     )
                 }
@@ -565,6 +568,7 @@ fun AppScreen(
         SettingsDialog(
             settings = settings,
             onDismiss = { showSettings = false },
+            onSettingsChange = onSettingsChange,
             onConfirm = { updated ->
                 onSettingsChange(updated)
                 showSettings = false
@@ -628,13 +632,13 @@ private fun PhoneHomeScreen(
             )
             Row {
                 IconButton(onClick = onRefresh) {
-                    Icon(Icons.Default.Refresh, contentDescription = "รีเฟรช", tint = TextPrimary)
+                    Icon(Icons.Default.Refresh, contentDescription = Lang.tl("รีเฟรช", "Refresh"), tint = TextPrimary)
                 }
                 IconButton(onClick = onOpenSearch) {
-                    Icon(Icons.Default.Search, contentDescription = "ค้นหา", tint = TextPrimary)
+                    Icon(Icons.Default.Search, contentDescription = Lang.tl("ค้นหา", "Search"), tint = TextPrimary)
                 }
                 IconButton(onClick = onOpenSettings) {
-                    Icon(Icons.Default.Settings, contentDescription = "ตั้งค่า", tint = TextPrimary)
+                    Icon(Icons.Default.Settings, contentDescription = Lang.tl("ตั้งค่า", "Settings"), tint = TextPrimary)
                 }
             }
         }
@@ -669,7 +673,7 @@ private fun PhoneHomeScreen(
                         .clickable { onAddTab() }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                 ) {
-                    Text("+ แท็บ", color = TextPrimary, fontSize = 13.sp)
+                    Text(Lang.tl("+ แท็บ", "+ Tab"), color = TextPrimary, fontSize = 13.sp)
                 }
             }
             item {
@@ -680,7 +684,7 @@ private fun PhoneHomeScreen(
                         .clickable { onManageTabs() }
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                 ) {
-                    Text("จัดการ", color = TextSecondary, fontSize = 13.sp)
+                    Text(Lang.tl("จัดการ", "Manage"), color = TextSecondary, fontSize = 13.sp)
                 }
             }
         }
@@ -790,7 +794,7 @@ private fun PhoneHomeScreen(
                             )
                         }
                         IconButton(onClick = { onOpenMenu(video) }) {
-                            Icon(Icons.Default.MoreVert, contentDescription = "ตัวเลือกเล่น / คิว", tint = TextSecondary)
+                            Icon(Icons.Default.MoreVert, contentDescription = Lang.tl("ตัวเลือกเล่น / คิว", "Play options / queue"), tint = TextSecondary)
                         }
                     }
                 }
@@ -820,10 +824,10 @@ private fun PhoneLibraryScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("คลังของฉัน", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(Lang.tl("คลังของฉัน", "My library"), color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             if (section == 1 && history.isNotEmpty()) {
                 TextButton(onClick = onClearHistory) {
-                    Text("ล้างประวัติ", color = AccentRed, fontSize = 12.sp)
+                    Text(Lang.tl("ล้างประวัติ", "Clear history"), color = AccentRed, fontSize = 12.sp)
                 }
             }
         }
@@ -835,18 +839,18 @@ private fun PhoneLibraryScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "ใช้พื้นที่ ${OfflineDownloader.humanSize(storageBytes)}",
+                    Lang.tl("ใช้พื้นที่ ${OfflineDownloader.humanSize(storageBytes)}", "Using ${OfflineDownloader.humanSize(storageBytes)}"),
                     color = TextSecondary,
                     fontSize = 12.sp,
                 )
                 TextButton(onClick = onDeleteAll) {
-                    Text("ลบทั้งหมด", color = AccentRed, fontSize = 12.sp)
+                    Text(Lang.tl("ลบทั้งหมด", "Delete all"), color = AccentRed, fontSize = 12.sp)
                 }
             }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 14.dp)) {
-            listOf("ออฟไลน์" to downloads.size, "ประวัติ" to history.size).forEachIndexed { idx, (label, count) ->
+            listOf(Lang.tl("ออฟไลน์", "Offline") to downloads.size, Lang.tl("ประวัติ", "History") to history.size).forEachIndexed { idx, (label, count) ->
                 val selected = section == idx
                 Box(
                     modifier = Modifier
@@ -869,7 +873,7 @@ private fun PhoneLibraryScreen(
             if (downloads.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        "ยังไม่มีวิดีโอที่ดาวน์โหลด\nกดปุ่ม ⬇ ที่การ์ดหรือหน้าเล่นเพื่อเก็บไว้ออฟไลน์",
+                        Lang.tl("ยังไม่มีวิดีโอที่ดาวน์โหลด\nกดปุ่ม ⬇ ที่การ์ดหรือหน้าเล่นเพื่อเก็บไว้ออฟไลน์", "No downloaded videos yet\nTap ⬇ on a card or in the player to save it offline"),
                         color = TextSecondary,
                     )
                 }
@@ -900,10 +904,13 @@ private fun PhoneLibraryScreen(
                                     Text(item.video.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
                                     Text(
                                         text = when (item.state) {
-                                            DownloadState.RUNNING -> "กำลังดาวน์โหลด ${(item.progress * 100).toInt()}% · ${item.sizeLabel}"
-                                            DownloadState.DONE -> "${item.quality} · ${item.sizeLabel} · พร้อมเล่นออฟไลน์"
-                                            DownloadState.INTERRUPTED -> "โหลดไม่จบ — แตะ ⬇ ที่การ์ดเพื่อโหลดใหม่"
-                                            DownloadState.FAILED -> "ล้มเหลว: ${item.error ?: "ไม่ทราบสาเหตุ"}"
+                                            DownloadState.RUNNING -> Lang.tl("กำลังดาวน์โหลด ${(item.progress * 100).toInt()}% · ${item.sizeLabel}", "Downloading ${(item.progress * 100).toInt()}% · ${item.sizeLabel}")
+                                            DownloadState.DONE -> Lang.tl("${item.quality} · ${item.sizeLabel} · พร้อมเล่นออฟไลน์", "${item.quality} · ${item.sizeLabel} · ready offline")
+                                            DownloadState.INTERRUPTED -> Lang.tl("โหลดไม่จบ — แตะ ⬇ ที่การ์ดเพื่อโหลดใหม่", "Download incomplete — tap ⬇ on the card to retry")
+                                            DownloadState.FAILED -> Lang.tl(
+                                                "ล้มเหลว: ${item.error ?: "ไม่ทราบสาเหตุ"}",
+                                                "Failed: ${item.error ?: "unknown reason"}",
+                                            )
                                         },
                                         color = if (item.state == DownloadState.FAILED || item.state == DownloadState.INTERRUPTED)
                                             Color(0xFFFFB86B) else AccentRed,
@@ -913,11 +920,11 @@ private fun PhoneLibraryScreen(
                                 }
                                 if (running) {
                                     IconButton(onClick = { onCancelDownload(item.video.id) }) {
-                                        Icon(Icons.Default.Close, contentDescription = "ยกเลิก", tint = TextSecondary)
+                                        Icon(Icons.Default.Close, contentDescription = Lang.tl("ยกเลิก", "Cancel"), tint = TextSecondary)
                                     }
                                 } else {
                                     IconButton(onClick = { onOpenOfflineMenu(item) }) {
-                                        Icon(Icons.Default.MoreVert, contentDescription = "ตัวเลือก", tint = TextSecondary)
+                                        Icon(Icons.Default.MoreVert, contentDescription = Lang.tl("ตัวเลือก", "Options"), tint = TextSecondary)
                                     }
                                 }
                             }
@@ -936,7 +943,7 @@ private fun PhoneLibraryScreen(
         } else {
             if (history.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("ยังไม่มีประวัติการดู\nเปิดวิดีโอที่ชอบได้เลย", color = TextSecondary)
+                    Text(Lang.tl("ยังไม่มีประวัติการดู\nเปิดวิดีโอที่ชอบได้เลย", "No watch history yet\nOpen any video you like"), color = TextSecondary)
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -971,9 +978,9 @@ private fun PhoneLibraryScreen(
                                 Text(entry.video.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     text = if (entry.hasResume) {
-                                        "${entry.video.channel} · ดูค้างไว้ ${(entry.progress * 100).toInt()}%"
+                                        Lang.tl("${entry.video.channel} · ดูค้างไว้ ${(entry.progress * 100).toInt()}%", "${entry.video.channel} · ${(entry.progress * 100).toInt()}% watched")
                                     } else {
-                                        "${entry.video.channel} · ดูแล้ว"
+                                        Lang.tl("${entry.video.channel} · ดูแล้ว", "${entry.video.channel} · watched")
                                     },
                                     color = TextSecondary,
                                     fontSize = 11.sp,
@@ -981,7 +988,7 @@ private fun PhoneLibraryScreen(
                                 )
                             }
                             IconButton(onClick = { onOpenHistoryMenu(entry.video) }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "ตัวเลือก", tint = TextSecondary)
+                                Icon(Icons.Default.MoreVert, contentDescription = Lang.tl("ตัวเลือก", "Options"), tint = TextSecondary)
                             }
                         }
                     }
@@ -995,26 +1002,33 @@ private fun PhoneLibraryScreen(
 private fun SettingsDialog(
     settings: YtnxSettings,
     onDismiss: () -> Unit,
+    onSettingsChange: (YtnxSettings) -> Unit,
     onConfirm: (YtnxSettings) -> Unit,
 ) {
     var draft by remember { mutableStateOf(settings) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = BgSurface,
-        title = { Text("ตั้งค่า", color = TextPrimary) },
+        title = { Text(Lang.tl("ตั้งค่า", "Settings"), color = TextPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SettingSwitch("เล่นวิดีโอถัดไปอัตโนมัติ", draft.autoplayNext) {
+                // ภาษา: แตะแล้วเปลี่ยนทันที (บันทึกแล้วเก็บถาวรด้วยปุ่มบันทึก)
+                LanguageSection(selected = draft.language) { id ->
+                    draft = draft.copy(language = id)
+                    onSettingsChange(draft)
+                }
+                Spacer(Modifier.height(10.dp))
+                SettingSwitch(Lang.tl("เล่นวิดีโอถัดไปอัตโนมัติ", "Autoplay next video"), draft.autoplayNext) {
                     draft = draft.copy(autoplayNext = it)
                 }
-                SettingSwitch("เปิดจอค้างระหว่างเล่น", draft.keepScreenOn) {
+                SettingSwitch(Lang.tl("เปิดจอค้างระหว่างเล่น", "Keep the screen on while playing"), draft.keepScreenOn) {
                     draft = draft.copy(keepScreenOn = it)
                 }
-                SettingSwitch("บันทึกประวัติการดู", draft.saveHistory) {
+                SettingSwitch(Lang.tl("บันทึกประวัติการดู", "Save watch history"), draft.saveHistory) {
                     draft = draft.copy(saveHistory = it)
                 }
                 Spacer(Modifier.height(10.dp))
-                Text("คุณภาพดาวน์โหลด", color = TextSecondary, fontSize = 12.sp)
+                Text(Lang.tl("คุณภาพดาวน์โหลด", "Download quality"), color = TextSecondary, fontSize = 12.sp)
                 // 5 ตัวเลือก — แบ่ง 2 แถวไม่ให้ล้นจอมือถือ
                 YtnxSettings.DOWNLOAD_QUALITIES.chunked(3).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
@@ -1027,7 +1041,7 @@ private fun SettingsDialog(
                                     .clickable { draft = draft.copy(downloadQuality = q) }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                             ) {
-                                Text(q, color = if (selected) BgBase else TextSecondary, fontSize = 12.sp)
+                                Text(qualityLabel(q), color = if (selected) BgBase else TextSecondary, fontSize = 12.sp)
                             }
                         }
                     }
@@ -1035,10 +1049,10 @@ private fun SettingsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(draft) }) { Text("บันทึก", color = AccentRed) }
+            TextButton(onClick = { onConfirm(draft) }) { Text(Lang.tl("บันทึก", "Save"), color = AccentRed) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("ยกเลิก", color = TextSecondary) }
+            TextButton(onClick = onDismiss) { Text(Lang.tl("ยกเลิก", "Cancel"), color = TextSecondary) }
         },
     )
 }
@@ -1050,7 +1064,7 @@ private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(label, color = TextPrimary, fontSize = 13.sp)
+        Text(label, color = TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(end = 12.dp))
         Switch(checked = checked, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedThumbColor = TextPrimary, checkedTrackColor = AccentRed))
     }
 }
@@ -1142,7 +1156,7 @@ private fun PhonePlayerScreen(
                     onClick = { if (isFullscreen) onToggleFullscreen() else onBack() },
                     modifier = Modifier.clip(CircleShape).background(Color(0x66000000)),
                 ) {
-                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "ย่อ", tint = TextPrimary)
+                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = Lang.tl("ย่อ", "Collapse"), tint = TextPrimary)
                 }
                 IconButton(
                     onClick = onToggleFullscreen,
@@ -1150,7 +1164,7 @@ private fun PhonePlayerScreen(
                 ) {
                     Icon(
                         imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                        contentDescription = "เต็มจอ",
+                        contentDescription = Lang.tl("เต็มจอ", "Fullscreen"),
                         tint = TextPrimary,
                     )
                 }
@@ -1192,7 +1206,7 @@ private fun PhonePlayerScreen(
                     )
                     Icon(
                         imageVector = if (detailsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                        contentDescription = "รายละเอียด",
+                        contentDescription = Lang.tl("รายละเอียด", "Details"),
                         tint = TextSecondary,
                     )
                 }
@@ -1209,10 +1223,10 @@ private fun PhonePlayerScreen(
                         val running = dl?.state == DownloadState.RUNNING
                         val done = dl?.state == DownloadState.DONE
                         val downloadLabel = when {
-                            dl == null -> "⬇ ดาวน์โหลด"
+                            dl == null -> Lang.tl("⬇ ดาวน์โหลด", "⬇ Download")
                             running -> "⏳ ${(dl.progress * 100).toInt()}% · ${dl.sizeLabel}"
-                            done -> "✓ ออฟไลน์แล้ว ${dl.quality}"
-                            else -> "↻ ลองดาวน์โหลดใหม่"
+                            done -> Lang.tl("✓ ออฟไลน์แล้ว ${dl.quality}", "✓ Saved offline ${dl.quality}")
+                            else -> Lang.tl("↻ ลองดาวน์โหลดใหม่", "↻ Retry download")
                         }
                         Box(
                             modifier = Modifier
@@ -1236,7 +1250,7 @@ private fun PhonePlayerScreen(
                                 .clickable { onAddToPlaylist() }
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                         ) {
-                            Text("+ เพลย์ลิสต์", color = TextPrimary, fontSize = 11.sp)
+                            Text(Lang.tl("+ เพลย์ลิสต์", "+ Playlist"), color = TextPrimary, fontSize = 11.sp)
                         }
                         Box(
                             modifier = Modifier.clip(CircleShape).background(BgElevated).padding(horizontal = 12.dp, vertical = 6.dp),
@@ -1251,7 +1265,7 @@ private fun PhonePlayerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        listOf("คิวเล่น", "คล้ายกัน", "ช่องนี้", "คอมเมนต์").forEachIndexed { idx, label ->
+                        listOf(Lang.tl("คิวเล่น", "Queue"), Lang.tl("คล้ายกัน", "Related"), Lang.tl("ช่องนี้", "This channel"), Lang.tl("คอมเมนต์", "Comments")).forEachIndexed { idx, label ->
                             val selected = relatedTab == idx
                             Box(
                                 modifier = Modifier
@@ -1278,7 +1292,7 @@ private fun PhonePlayerScreen(
                     }
                     if (relatedTab == 0 && queueVideos.isNotEmpty()) {
                         TextButton(onClick = onSkipNext, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                            Text("⏭ ข้าม", color = AccentRed, fontSize = 12.sp)
+                            Text(Lang.tl("⏭ ข้าม", "⏭ Skip"), color = AccentRed, fontSize = 12.sp)
                         }
                     }
                 }
@@ -1320,7 +1334,7 @@ private fun PhonePlayerScreen(
                                     Text(next.channel, color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp).clickable { onOpenChannel(next) })
                                 }
                                 IconButton(onClick = { onOpenMenu(next) }) {
-                                    Icon(Icons.Default.MoreVert, contentDescription = "ตัวเลือก", tint = TextSecondary)
+                                    Icon(Icons.Default.MoreVert, contentDescription = Lang.tl("ตัวเลือก", "Options"), tint = TextSecondary)
                                 }
                             }
                         }
@@ -1352,21 +1366,21 @@ private fun CommentsList(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = error ?: "ยังไม่มีความคิดเห็น",
+                text = error ?: Lang.tl("ยังไม่มีความคิดเห็น", "No comments yet"),
                 color = TextSecondary,
                 fontSize = 13.sp,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 24.dp),
             )
             if (error != null) {
-                TextButton(onClick = onRetry) { Text("ลองใหม่", color = AccentRed, fontSize = 13.sp) }
+                TextButton(onClick = onRetry) { Text(Lang.tl("ลองใหม่", "Retry"), color = AccentRed, fontSize = 13.sp) }
             }
         }
 
         else -> LazyColumn(modifier = modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
                 Text(
-                    text = headerLabel?.takeIf { it.isNotBlank() } ?: "${comments.size} ความคิดเห็น",
+                    text = headerLabel?.takeIf { it.isNotBlank() } ?: Lang.tl("${comments.size} ความคิดเห็น", "${comments.size} comments"),
                     color = TextPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -1381,9 +1395,9 @@ private fun CommentsList(
                     when {
                         isLoading -> CircularProgressIndicator(color = AccentRed, modifier = Modifier.size(22.dp))
                         hasMore -> TextButton(onClick = onLoadMore) {
-                            Text("ดูความคิดเห็นเพิ่มเติม", color = AccentRed, fontSize = 13.sp)
+                            Text(Lang.tl("ดูความคิดเห็นเพิ่มเติม", "More comments"), color = AccentRed, fontSize = 13.sp)
                         }
-                        else -> Text("แสดงความคิดเห็นครบแล้ว", color = TextSecondary, fontSize = 11.sp)
+                        else -> Text(Lang.tl("แสดงความคิดเห็นครบแล้ว", "All comments shown"), color = TextSecondary, fontSize = 11.sp)
                     }
                 }
             }
@@ -1483,7 +1497,7 @@ private fun MiniPlayerBar(
         IconButton(onClick = onTogglePlay) {
             Icon(
                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = "เล่น/หยุด",
+                contentDescription = Lang.tl("เล่น/หยุด", "Play/Pause"),
                 tint = TextPrimary,
             )
         }
@@ -1497,11 +1511,11 @@ private fun AddCustomTabDialog(onDismiss: () -> Unit, onConfirm: (String, String
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = BgSurface,
-        title = { Text("เพิ่มแท็บความสนใจ", color = TextPrimary) },
+        title = { Text(Lang.tl("เพิ่มแท็บความสนใจ", "Add interest tab"), color = TextPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text("ชื่อแท็บ (เช่น ข่าวบอล)") }, singleLine = true)
-                OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("คีย์เวิร์ด (ว่างไว้ = ใช้ชื่อแท็บ)") }, singleLine = true)
+                OutlinedTextField(value = label, onValueChange = { label = it }, label = { Text(Lang.tl("ชื่อแท็บ (เช่น ข่าวบอล)", "Tab name (e.g. Football news)")) }, singleLine = true)
+                OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text(Lang.tl("คีย์เวิร์ด (ว่างไว้ = ใช้ชื่อแท็บ)", "Keywords (blank = use tab name)")) }, singleLine = true)
             }
         },
         confirmButton = {
@@ -1511,11 +1525,11 @@ private fun AddCustomTabDialog(onDismiss: () -> Unit, onConfirm: (String, String
                     onConfirm(label.trim(), effectiveQuery)
                 }
             }) {
-                Text("เพิ่ม", color = AccentRed)
+                Text(Lang.tl("เพิ่ม", "Add"), color = AccentRed)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("ยกเลิก", color = TextSecondary) }
+            TextButton(onClick = onDismiss) { Text(Lang.tl("ยกเลิก", "Cancel"), color = TextSecondary) }
         },
     )
 }
@@ -1537,14 +1551,14 @@ private fun PhoneSearchScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "กลับ", tint = TextPrimary)
+                Icon(Icons.Default.ArrowBack, contentDescription = Lang.tl("กลับ", "Back"), tint = TextPrimary)
             }
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = {
                     Text(
-                        "ค้นหา หรือวางลิงก์ YouTube",
+                        Lang.tl("ค้นหา หรือวางลิงก์ YouTube", "Search or paste a YouTube link"),
                         color = TextSecondary,
                         fontSize = 13.sp,
                         maxLines = 1,
@@ -1558,7 +1572,7 @@ private fun PhoneSearchScreen(
                 modifier = Modifier.weight(1f),
             )
             IconButton(onClick = { if (query.isNotBlank()) onSearch(query) }) {
-                Icon(Icons.Default.Search, contentDescription = "ค้นหา", tint = AccentRed)
+                Icon(Icons.Default.Search, contentDescription = Lang.tl("ค้นหา", "Search"), tint = AccentRed)
             }
         }
 
@@ -1592,7 +1606,7 @@ private fun PhoneSearchScreen(
                         Text("${video.channel} · ${video.duration}", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp).clickable { onOpenChannel(video) })
                     }
                     IconButton(onClick = { onDownload(video) }) {
-                        Icon(Icons.Default.Download, contentDescription = "ดาวน์โหลด", tint = TextSecondary)
+                        Icon(Icons.Default.Download, contentDescription = Lang.tl("ดาวน์โหลด", "Download"), tint = TextSecondary)
                     }
                 }
             }
@@ -1609,7 +1623,7 @@ private fun ManageTabsDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = BgSurface,
-        title = { Text("จัดการแท็บความสนใจ", color = TextPrimary) },
+        title = { Text(Lang.tl("จัดการแท็บความสนใจ", "Manage interest tabs"), color = TextPrimary) },
         text = {
             val scrollState = rememberScrollState()
             Box(
@@ -1647,7 +1661,7 @@ private fun ManageTabsDialog(
                                     mutable.add(index - 1, item)
                                     onUpdateTabs(mutable)
                                 }) {
-                                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = "ขึ้น", tint = TextPrimary)
+                                    Icon(Icons.Default.KeyboardArrowUp, contentDescription = Lang.tl("ขึ้น", "Move up"), tint = TextPrimary)
                                 }
                             }
                             if (index > 0 && index < tabs.lastIndex) {
@@ -1657,14 +1671,14 @@ private fun ManageTabsDialog(
                                     mutable.add(index + 1, item)
                                     onUpdateTabs(mutable)
                                 }) {
-                                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "ลง", tint = TextPrimary)
+                                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = Lang.tl("ลง", "Move down"), tint = TextPrimary)
                                 }
                             }
                             if (tab.id != "all") {
                                 IconButton(onClick = {
                                     onUpdateTabs(tabs.filterNot { it.id == tab.id })
                                 }) {
-                                    Icon(Icons.Default.Close, contentDescription = "ลบ", tint = AccentRed)
+                                    Icon(Icons.Default.Close, contentDescription = Lang.tl("ลบ", "Delete"), tint = AccentRed)
                                 }
                             }
                         }
@@ -1673,7 +1687,7 @@ private fun ManageTabsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("เสร็จสิ้น", color = AccentRed) }
+            TextButton(onClick = onDismiss) { Text(Lang.tl("เสร็จสิ้น", "Done"), color = AccentRed) }
         },
     )
 }
@@ -1715,7 +1729,7 @@ private fun PhoneChannelScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "กลับ", tint = TextPrimary)
+                Icon(Icons.Default.ArrowBack, contentDescription = Lang.tl("กลับ", "Back"), tint = TextPrimary)
             }
             Box(
                 modifier = Modifier.size(40.dp).clip(CircleShape).background(BgElevated),
@@ -1726,7 +1740,7 @@ private fun PhoneChannelScreen(
             Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(title, color = TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    text = if (isLoading) "กำลังโหลดวิดีโอของช่อง…" else "${videos.size} วิดีโอ",
+                    text = if (isLoading) Lang.tl("กำลังโหลดวิดีโอของช่อง…", "Loading channel videos…") else Lang.tl("${videos.size} วิดีโอ", "${videos.size} videos"),
                     color = TextSecondary,
                     fontSize = 12.sp,
                 )
@@ -1739,7 +1753,7 @@ private fun PhoneChannelScreen(
                     .padding(horizontal = 14.dp, vertical = 7.dp),
             ) {
                 Text(
-                    text = if (isSubscribed) "ติดตามอยู่ ✓" else "+ ติดตาม",
+                    text = if (isSubscribed) Lang.tl("ติดตามอยู่ ✓", "Subscribed ✓") else Lang.tl("+ ติดตาม", "+ Subscribe"),
                     color = if (isSubscribed) TextSecondary else TextPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -1754,9 +1768,9 @@ private fun PhoneChannelScreen(
         if (!isLoading && videos.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("โหลดวิดีโอของช่องนี้ไม่ได้", color = TextSecondary)
+                    Text(Lang.tl("โหลดวิดีโอของช่องนี้ไม่ได้", "Couldn't load this channel's videos"), color = TextSecondary)
                     TextButton(onClick = onRetry) {
-                        Text("ลองใหม่", color = AccentRed, fontSize = 13.sp)
+                        Text(Lang.tl("ลองใหม่", "Retry"), color = AccentRed, fontSize = 13.sp)
                     }
                 }
             }
@@ -1790,7 +1804,7 @@ private fun PhoneChannelScreen(
                         }
                     }
                     IconButton(onClick = { onOpenMenu(video) }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "ตัวเลือก", tint = TextSecondary)
+                        Icon(Icons.Default.MoreVert, contentDescription = Lang.tl("ตัวเลือก", "Options"), tint = TextSecondary)
                     }
                 }
             }
@@ -1820,9 +1834,9 @@ private fun PhoneSubscriptionsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("การติดตาม", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(Lang.tl("การติดตาม", "Subscriptions"), color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             TextButton(onClick = { showAdd = true }) {
-                Text("+ ช่อง", color = AccentRed, fontWeight = FontWeight.SemiBold)
+                Text(Lang.tl("+ ช่อง", "+ Channel"), color = AccentRed, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -1840,7 +1854,7 @@ private fun PhoneSubscriptionsScreen(
                         .clickable { onSelectChannel(null) }
                         .padding(horizontal = 14.dp, vertical = 7.dp),
                 ) {
-                    Text("ทั้งหมด", color = if (selected) BgBase else TextSecondary, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                    Text(Lang.tl("ทั้งหมด", "All"), color = if (selected) BgBase else TextSecondary, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
                 }
             }
             items(channels, key = { it }) { ch ->
@@ -1882,7 +1896,7 @@ private fun PhoneSubscriptionsScreen(
                         Text("${video.channel} · ${video.duration}", color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 3.dp).clickable { onOpenChannel(video) })
                     }
                     IconButton(onClick = { onOpenMenu(video) }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "ตัวเลือก", tint = TextSecondary)
+                        Icon(Icons.Default.MoreVert, contentDescription = Lang.tl("ตัวเลือก", "Options"), tint = TextSecondary)
                     }
                 }
             }
@@ -1893,9 +1907,9 @@ private fun PhoneSubscriptionsScreen(
         AlertDialog(
             onDismissRequest = { showAdd = false },
             containerColor = BgSurface,
-            title = { Text("ติดตามช่องเพิ่ม", color = TextPrimary) },
+            title = { Text(Lang.tl("ติดตามช่องเพิ่ม", "Subscribe to a channel"), color = TextPrimary) },
             text = {
-                OutlinedTextField(value = newChannel, onValueChange = { newChannel = it }, label = { Text("ชื่อช่อง YouTube") }, singleLine = true)
+                OutlinedTextField(value = newChannel, onValueChange = { newChannel = it }, label = { Text(Lang.tl("ชื่อช่อง YouTube", "YouTube channel name")) }, singleLine = true)
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -1904,10 +1918,10 @@ private fun PhoneSubscriptionsScreen(
                         newChannel = ""
                         showAdd = false
                     }
-                }) { Text("ติดตาม", color = AccentRed) }
+                }) { Text(Lang.tl("ติดตาม", "Subscribe"), color = AccentRed) }
             },
             dismissButton = {
-                TextButton(onClick = { showAdd = false }) { Text("ยกเลิก", color = TextSecondary) }
+                TextButton(onClick = { showAdd = false }) { Text(Lang.tl("ยกเลิก", "Cancel"), color = TextSecondary) }
             },
         )
     }
@@ -1930,9 +1944,9 @@ private fun PhonePlaylistScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("เพลย์ลิสต์", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(Lang.tl("เพลย์ลิสต์", "Playlists"), color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             TextButton(onClick = { showCreate = true }) {
-                Text("+ สร้างใหม่", color = AccentRed, fontWeight = FontWeight.SemiBold)
+                Text(Lang.tl("+ สร้างใหม่", "+ New"), color = AccentRed, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -1952,7 +1966,7 @@ private fun PhonePlaylistScreen(
                     ) {
                         Column {
                             Text(pl.name, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text("${pl.videos.size} วิดีโอ", color = TextSecondary, fontSize = 12.sp)
+                            Text(Lang.tl("${pl.videos.size} วิดีโอ", "${pl.videos.size} videos"), color = TextSecondary, fontSize = 12.sp)
                         }
                         if (pl.videos.isNotEmpty()) {
                             Box(
@@ -1962,7 +1976,7 @@ private fun PhonePlaylistScreen(
                                     .clickable { onPlayPlaylist(pl) }
                                     .padding(horizontal = 14.dp, vertical = 7.dp),
                             ) {
-                                Text("▶ เล่นทั้งหมด", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(Lang.tl("▶ เล่นทั้งหมด", "▶ Play all"), color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -1986,7 +2000,7 @@ private fun PhonePlaylistScreen(
                                 Text(v.channel, color = TextSecondary, fontSize = 11.sp)
                             }
                             IconButton(onClick = { onRemoveFromPlaylist(pl.id, v.id) }) {
-                                Icon(Icons.Default.Close, contentDescription = "นำออก", tint = TextSecondary)
+                                Icon(Icons.Default.Close, contentDescription = Lang.tl("นำออก", "Remove"), tint = TextSecondary)
                             }
                         }
                     }
@@ -1999,9 +2013,9 @@ private fun PhonePlaylistScreen(
         AlertDialog(
             onDismissRequest = { showCreate = false },
             containerColor = BgSurface,
-            title = { Text("สร้างเพลย์ลิสต์ใหม่", color = TextPrimary) },
+            title = { Text(Lang.tl("สร้างเพลย์ลิสต์ใหม่", "New playlist"), color = TextPrimary) },
             text = {
-                OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("ชื่อเพลย์ลิสต์") }, singleLine = true)
+                OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text(Lang.tl("ชื่อเพลย์ลิสต์", "Playlist name")) }, singleLine = true)
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -2010,10 +2024,10 @@ private fun PhonePlaylistScreen(
                         newName = ""
                         showCreate = false
                     }
-                }) { Text("สร้าง", color = AccentRed) }
+                }) { Text(Lang.tl("สร้าง", "Create"), color = AccentRed) }
             },
             dismissButton = {
-                TextButton(onClick = { showCreate = false }) { Text("ยกเลิก", color = TextSecondary) }
+                TextButton(onClick = { showCreate = false }) { Text(Lang.tl("ยกเลิก", "Cancel"), color = TextSecondary) }
             },
         )
     }
@@ -2041,19 +2055,19 @@ private fun VideoActionDialog(
         title = { Text(video.title, color = TextPrimary, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ActionMenuRow("▶  เล่นทันที", onPlayNow)
-                ActionMenuRow("⏭  เล่นถัดไป (ต่อจากที่กำลังเล่น)", onPlayNext)
-                ActionMenuRow("➕  เพิ่มเข้าคิวเล่น", onAddToQueue)
-                ActionMenuRow("📺  ดูช่อง ${video.channel}", onOpenChannel)
-                ActionMenuRow("📋  เพิ่มในเพลย์ลิสต์", onAddToPlaylist)
-                if (showDownload) ActionMenuRow("⬇  ดาวน์โหลดไว้ออฟไลน์", onDownload)
+                ActionMenuRow(Lang.tl("▶  เล่นทันที", "▶  Play now"), onPlayNow)
+                ActionMenuRow(Lang.tl("⏭  เล่นถัดไป (ต่อจากที่กำลังเล่น)", "⏭  Play next (after the current one)"), onPlayNext)
+                ActionMenuRow(Lang.tl("➕  เพิ่มเข้าคิวเล่น", "➕  Add to queue"), onAddToQueue)
+                ActionMenuRow(Lang.tl("📺  ดูช่อง ${video.channel}", "📺  Channel: ${video.channel}"), onOpenChannel)
+                ActionMenuRow(Lang.tl("📋  เพิ่มในเพลย์ลิสต์", "📋  Add to playlist"), onAddToPlaylist)
+                if (showDownload) ActionMenuRow(Lang.tl("⬇  ดาวน์โหลดไว้ออฟไลน์", "⬇  Download for offline"), onDownload)
                 if (onDelete != null && deleteLabel.isNotBlank()) {
                     ActionMenuRow("🗑  $deleteLabel", onDelete)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("ปิด", color = TextSecondary) }
+            TextButton(onClick = onDismiss) { Text(Lang.tl("ปิด", "Close"), color = TextSecondary) }
         },
     )
 }
@@ -2084,7 +2098,7 @@ private fun AddToPlaylistDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = BgSurface,
-        title = { Text("เพิ่มในเพลย์ลิสต์", color = TextPrimary) },
+        title = { Text(Lang.tl("เพิ่มในเพลย์ลิสต์", "Add to playlist"), color = TextPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(video.title, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -2105,7 +2119,7 @@ private fun AddToPlaylistDialog(
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it },
-                    label = { Text("หรือสร้างเพลย์ลิสต์ใหม่") },
+                    label = { Text(Lang.tl("หรือสร้างเพลย์ลิสต์ใหม่", "or create a new playlist")) },
                     singleLine = true,
                 )
             }
@@ -2114,7 +2128,7 @@ private fun AddToPlaylistDialog(
             TextButton(onClick = {
                 if (newName.isNotBlank()) onCreateAndAdd(newName.trim()) else onDismiss()
             }) {
-                Text(if (newName.isNotBlank()) "สร้างและเพิ่ม" else "ปิด", color = AccentRed)
+                Text(if (newName.isNotBlank()) Lang.tl("สร้างและเพิ่ม", "Create and add") else Lang.tl("ปิด", "Close"), color = AccentRed)
             }
         },
     )

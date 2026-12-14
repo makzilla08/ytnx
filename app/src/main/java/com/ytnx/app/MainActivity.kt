@@ -36,6 +36,7 @@ import com.ytnx.app.data.HistoryEntry
 import com.ytnx.app.data.OfflineDownloader
 import com.ytnx.app.data.YtnxSettings
 import com.ytnx.app.data.YtnxStore
+import com.ytnx.app.i18n.Lang
 import com.ytnx.app.ui.AppScreen
 import com.ytnx.app.ui.model.CustomTab
 import com.ytnx.app.ui.model.DownloadState
@@ -173,7 +174,7 @@ class MainActivity : ComponentActivity() {
                     val retry = retryOnNetwork
                     retryOnNetwork = null
                     if (retry != null) {
-                        statusMessage = "⏳ เน็ตกลับมาแล้ว กำลังเล่นต่อ…"
+                        statusMessage = Lang.tl("⏳ เน็ตกลับมาแล้ว กำลังเล่นต่อ…", "⏳ Network is back — resuming…")
                         retry()
                     }
                 }
@@ -184,7 +185,7 @@ class MainActivity : ComponentActivity() {
                 wasOnline = false
                 mainHandler.post {
                     if (controller?.playbackState == Player.STATE_BUFFERING) {
-                        statusMessage = "⏳ ขาดการเชื่อมต่อ — จะเล่นต่อให้เมื่อเน็ตกลับมา"
+                        statusMessage = Lang.tl("⏳ ขาดการเชื่อมต่อ — จะเล่นต่อให้เมื่อเน็ตกลับมา", "⏳ No connection — will resume when the network returns")
                     }
                 }
             }
@@ -221,17 +222,17 @@ class MainActivity : ComponentActivity() {
             if (player.playbackState != Player.STATE_BUFFERING) return
             val video = currentVideo ?: return
             if (!isOnline()) {
-                statusMessage = "⏳ ขาดการเชื่อมต่อ — จะเล่นต่อให้เมื่อเน็ตกลับมา"
+                statusMessage = Lang.tl("⏳ ขาดการเชื่อมต่อ — จะเล่นต่อให้เมื่อเน็ตกลับมา", "⏳ No connection — will resume when the network returns")
                 retryOnNetwork = { recoverPlayback(video) }
                 return
             }
             if (stallRetries >= MAX_RECOVER_ATTEMPTS) {
                 isLoadingStream = false
-                statusMessage = "✗ เน็ตช้าเกินไป — แตะเล่นอีกครั้งภายหลัง"
+                statusMessage = Lang.tl("✗ เน็ตช้าเกินไป — แตะเล่นอีกครั้งภายหลัง", "✗ Network too slow — tap play again later")
                 return
             }
             stallRetries++
-            statusMessage = "⏳ สตรีมค้าง กำลังเชื่อมต่อใหม่… ($stallRetries/$MAX_RECOVER_ATTEMPTS)"
+            statusMessage = Lang.tl("⏳ สตรีมค้าง กำลังเชื่อมต่อใหม่… ($stallRetries/$MAX_RECOVER_ATTEMPTS)", "⏳ Stream stalled — reconnecting… ($stallRetries/$MAX_RECOVER_ATTEMPTS)")
             recoverPlayback(video)
         }
     }
@@ -258,6 +259,8 @@ class MainActivity : ComponentActivity() {
             runCatching { OfflineDownloader.cleanupOrphans(this) }
         }
         settings = YtnxStore.settings
+        // ภาษา UI: ตั้งก่อน compose ครั้งแรก — "system" = ตามภาษาเครื่อง
+        Lang.apply(settings.language)
         history = YtnxStore.history
         // ตรวจไฟล์ offline ทั้งโฟลเดอร์ + เดินดูรายการ = งาน I/O หนัก → ทำหลังเฟรมแรก ไม่ให้ค้างเปิดแอป
         thread(name = "yt-downloads-scan") {
@@ -335,7 +338,7 @@ class MainActivity : ComponentActivity() {
                             playVideo(
                                 VideoItem(
                                     id = id,
-                                    title = "กำลังโหลด ($id)...",
+                                    title = Lang.tl("กำลังโหลด ($id)...", "Loading ($id)…"),
                                     channel = "YouTube",
                                     meta = "",
                                     duration = "",
@@ -343,7 +346,7 @@ class MainActivity : ComponentActivity() {
                                 ),
                             )
                         } else {
-                            statusMessage = "✗ videoId ไม่ถูกต้อง"
+                            statusMessage = Lang.tl("✗ videoId ไม่ถูกต้อง", "✗ Invalid videoId")
                         }
                     },
                     onTogglePlayPause = {
@@ -388,6 +391,8 @@ class MainActivity : ComponentActivity() {
                     onSettingsChange = { updated ->
                         settings = updated
                         YtnxStore.settings = updated
+                        // เปลี่ยนภาษา = เปลี่ยน state ที่ UI อ่านอยู่ → ทั้งแอปเปลี่ยนตามทันที
+                        Lang.apply(updated.language)
                         boundView?.keepScreenOn = updated.keepScreenOn
                     },
                     onClearHistory = {
@@ -470,7 +475,7 @@ class MainActivity : ComponentActivity() {
             if (isDecoderProblem(error) && decodeRetries < 2) {
                 decodeRetries++
                 isLoadingStream = false
-                statusMessage = "⏳ ตัวเล่นวิดีโอสะดุด กำลังเริ่มใหม่…"
+                statusMessage = Lang.tl("⏳ ตัวเล่นวิดีโอสะดุด กำลังเริ่มใหม่…", "⏳ Player glitched — restarting…")
                 mainHandler.postDelayed({ recoverPlayback(video) }, 400)
                 return
             }
@@ -478,7 +483,7 @@ class MainActivity : ComponentActivity() {
             // เน็ตหลุด/ช้า = รอสัญญาณกลับมาแล้วเล่นต่อเอง (ไม่ยิงเน็ตซ้ำ pointless)
             if (isNetworkProblem(error) && !isOnline()) {
                 isLoadingStream = false
-                statusMessage = "⏳ ขาดการเชื่อมต่อ — จะเล่นต่อให้เมื่อเน็ตกลับมา"
+                statusMessage = Lang.tl("⏳ ขาดการเชื่อมต่อ — จะเล่นต่อให้เมื่อเน็ตกลับมา", "⏳ No connection — will resume when the network returns")
                 retryOnNetwork = { recoverPlayback(video) }
                 cancelStallCheck()
                 return
@@ -488,7 +493,7 @@ class MainActivity : ComponentActivity() {
             if (isNetworkProblem(error) && !sameVideo) {
                 retriedForVideo = video.id
                 isLoadingStream = false
-                statusMessage = "⏳ สัญญาณไม่ดี กำลังลองใหม่…"
+                statusMessage = Lang.tl("⏳ สัญญาณไม่ดี กำลังลองใหม่…", "⏳ Weak signal — retrying…")
                 mainHandler.postDelayed({ recoverPlayback(video) }, 1_000)
                 return
             }
@@ -528,17 +533,17 @@ class MainActivity : ComponentActivity() {
     private fun friendlyError(error: PlaybackException): String = when (error.errorCode) {
         PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
         PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
-        -> "ลิงก์วิดีโอหมดอายุ — กดเล่นอีกครั้ง"
+        -> Lang.tl("ลิงก์วิดีโอหมดอายุ — กดเล่นอีกครั้ง", "Video link expired — tap play again")
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
         PlaybackException.ERROR_CODE_TIMEOUT,
-        -> "เน็ตไม่เสถียร — กดเล่นอีกครั้งเมื่อสัญญาณดี"
+        -> Lang.tl("เน็ตไม่เสถียร — กดเล่นอีกครั้งเมื่อสัญญาณดี", "Unstable network — tap play again when the signal is better")
         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
         PlaybackException.ERROR_CODE_DECODING_FAILED,
         PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-        -> "เครื่องเล่นวิดีโอนี้ไม่ได้"
-        PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> "หลุดจากไลฟ์สด — กำลังกลับไปจุดล่าสุด"
-        else -> "เล่นไม่ได้ชั่วคราว"
+        -> Lang.tl("เครื่องเล่นวิดีโอนี้ไม่ได้", "This device can't play this video")
+        PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> Lang.tl("หลุดจากไลฟ์สด — กำลังกลับไปจุดล่าสุด", "Fell behind the live edge — returning to the latest point")
+        else -> Lang.tl("เล่นไม่ได้ชั่วคราว", "Temporarily unable to play")
     }
 
     /**
@@ -904,15 +909,15 @@ class MainActivity : ComponentActivity() {
                     CommentsResult.Disabled -> {
                         comments = emptyList()
                         commentsHeader = null
-                        commentsError = "เจ้าของวิดีโอปิดความคิดเห็นไว้"
+                        commentsError = Lang.tl("เจ้าของวิดีโอปิดความคิดเห็นไว้", "Comments are turned off by the video owner")
                     }
                     CommentsResult.Unavailable -> {
                         comments = emptyList()
                         commentsHeader = null
-                        commentsError = "วิดีโอนี้ไม่มีความคิดเห็นให้แสดง"
+                        commentsError = Lang.tl("วิดีโอนี้ไม่มีความคิดเห็นให้แสดง", "This video has no comments to show")
                     }
                     CommentsResult.Failure -> {
-                        commentsError = "โหลดความคิดเห็นไม่สำเร็จ — ตรวจเน็ตแล้วลองใหม่"
+                        commentsError = Lang.tl("โหลดความคิดเห็นไม่สำเร็จ — ตรวจเน็ตแล้วลองใหม่", "Couldn't load comments — check the connection and try again")
                     }
                 }
             }
@@ -939,7 +944,7 @@ class MainActivity : ComponentActivity() {
                         hasMoreComments = result.value.next != null
                         commentsError = null
                     }
-                    else -> commentsError = "โหลดความคิดเห็นเพิ่มไม่สำเร็จ"
+                    else -> commentsError = Lang.tl("โหลดความคิดเห็นเพิ่มไม่สำเร็จ", "Couldn't load more comments")
                 }
             }
         }
@@ -953,7 +958,7 @@ class MainActivity : ComponentActivity() {
             playVideo(
                 VideoItem(
                     id = directId,
-                    title = "กำลังโหลด ($directId)...",
+                    title = Lang.tl("กำลังโหลด ($directId)...", "Loading ($directId)…"),
                     channel = "YouTube",
                     meta = "",
                     duration = "",
@@ -987,7 +992,7 @@ class MainActivity : ComponentActivity() {
     ) {
         currentVideo = video
         isLoadingStream = true
-        statusMessage = "กำลังเชื่อมต่อสตรีม..."
+        statusMessage = Lang.tl("กำลังเชื่อมต่อสตรีม...", "Connecting to the stream…")
         // คลิปใหม่ = ความคิดเห็นชุดใหม่ (ล้างของเก่า กันโชว์ผิดคลิป)
         if (commentsVideoId != video.id) {
             commentsRequestId++
@@ -1007,14 +1012,14 @@ class MainActivity : ComponentActivity() {
                     val uri = local.toURI().toString()
                     runOnUiThread {
                         val resume = resumeAtMs ?: if (resumeFromHistory) resumePositionFor(video.id) else 0L
-                        startPlayback(video, uri, isHls = true, label = "ออฟไลน์", resumeMs = resume)
+                        startPlayback(video, uri, isHls = true, label = Lang.tl("ออฟไลน์", "Offline"), resumeMs = resume)
                     }
                     return@thread
                 }
 
                 val result = client.fetch(video.id)
                 val playable = result.bestPlayable()
-                    ?: throw YtExtractionException("ไม่มีสตรีมเล่นได้")
+                    ?: throw YtExtractionException(Lang.tl("ไม่มีสตรีมเล่นได้", "No playable stream"))
                 val merged = video.copy(
                     title = result.title.ifBlank { video.title },
                     channel = result.author.ifBlank { video.channel },
@@ -1039,7 +1044,7 @@ class MainActivity : ComponentActivity() {
                     val offline = !isOnline()
                     statusMessage = if (offline) {
                         retryOnNetwork = { playVideo(video, resumeFromHistory, resumeAtMs) }
-                        "✗ ขาดการเชื่อมต่อ — จะเล่นต่อให้เมื่อเน็ตกลับมา"
+                        Lang.tl("✗ ขาดการเชื่อมต่อ — จะเล่นต่อให้เมื่อเน็ตกลับมา", "✗ No connection — will resume when the network returns")
                     } else {
                         "✗ ${friendlyFetchError(e)}"
                     }
@@ -1055,12 +1060,12 @@ class MainActivity : ComponentActivity() {
                 text.contains("Failed to connect", true) ||
                 e is java.net.UnknownHostException ||
                 e is java.io.IOException && !text.contains("HTTP", true) ->
-                "ขาดการเชื่อมต่อ — แตะเล่นอีกครั้งเมื่อเน็ตกลับมา"
+                Lang.tl("ขาดการเชื่อมต่อ — แตะเล่นอีกครั้งเมื่อเน็ตกลับมา", "No connection — tap play again when the network returns")
 
-            text.contains("HTTP 403", true) -> "ลิงก์วิดีโอหมดอายุ — กดเล่นอีกครั้ง"
-            text.contains("status=", true) && text.contains("LOGIN", true) -> "คลิปนี้ต้องเข้าสู่ระบบจึงจะเล่นได้"
-            text.contains("status=", true) && text.contains("UNPLAYABLE", true) -> "คลิปนี้ไม่ให้เล่นจากแอป"
-            else -> "โหลดสตรีมไม่สำเร็จ — กดเล่นอีกครั้ง"
+            text.contains("HTTP 403", true) -> Lang.tl("ลิงก์วิดีโอหมดอายุ — กดเล่นอีกครั้ง", "Video link expired — tap play again")
+            text.contains("status=", true) && text.contains("LOGIN", true) -> Lang.tl("คลิปนี้ต้องเข้าสู่ระบบจึงจะเล่นได้", "This video requires you to sign in")
+            text.contains("status=", true) && text.contains("UNPLAYABLE", true) -> Lang.tl("คลิปนี้ไม่ให้เล่นจากแอป", "This video can't be played from this app")
+            else -> Lang.tl("โหลดสตรีมไม่สำเร็จ — กดเล่นอีกครั้ง", "Couldn't load the stream — tap play again")
         }
     }
 
@@ -1081,7 +1086,7 @@ class MainActivity : ComponentActivity() {
         c.prepare()
         if (resumeMs > RESUME_MIN_MS) {
             c.seekTo(resumeMs)
-            statusMessage = "$label · ดูต่อจาก ${formatTime(resumeMs)}"
+            statusMessage = Lang.tl("$label · ดูต่อจาก ${formatTime(resumeMs)}", "$label · resume at ${formatTime(resumeMs)}")
         } else {
             statusMessage = "$label · ${video.channel}"
         }
@@ -1148,7 +1153,7 @@ class MainActivity : ComponentActivity() {
             try {
                 val result = client.fetch(video.id)
                 val hls = result.hlsUrl
-                    ?: throw YtExtractionException("วิดีโอนี้ไม่มีสตรีม HLS ให้ดาวน์โหลด")
+                    ?: throw YtExtractionException(Lang.tl("วิดีโอนี้ไม่มีสตรีม HLS ให้ดาวน์โหลด", "This video has no HLS stream to download"))
                 val merged = video.copy(
                     title = result.title.ifBlank { video.title },
                     channel = result.author.ifBlank { video.channel },
