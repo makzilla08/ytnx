@@ -31,14 +31,17 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -88,6 +91,7 @@ fun AppScreen(
     downloads: List<OfflineItem>,
     captions: List<com.ytnx.api.CaptionTrack> = emptyList(),
     selectedCaptionLang: String? = null,
+    captionText: String? = null,
     onSelectCaption: (String?) -> Unit = {},
     onLoadPlayerRelated: (VideoItem, String) -> Unit,
     onLoadComments: (String) -> Unit,
@@ -354,6 +358,7 @@ fun AppScreen(
                     detachPlayerView = onDetachPlayerView,
                     captions = captions,
                     selectedCaptionLang = selectedCaptionLang,
+                    captionText = captionText,
                     onSelectCaption = onSelectCaption,
                 )
             } else if (openChannel != null) {
@@ -1108,6 +1113,7 @@ private fun PhonePlayerScreen(
     detachPlayerView: (PlayerView) -> Unit,
     captions: List<com.ytnx.api.CaptionTrack> = emptyList(),
     selectedCaptionLang: String? = null,
+    captionText: String? = null,
     onSelectCaption: (String?) -> Unit = {},
 ) {
     var detailsExpanded by remember { mutableStateOf(false) }
@@ -1159,6 +1165,29 @@ private fun PhonePlayerScreen(
                 update = { bindPlayerView(it) },
                 modifier = Modifier.fillMaxSize(),
             )
+            // ซับไตเติลวาดเอง (Compose) — คุมขนาด/การตัดบรรทัด/ตำแหน่งได้ 100%
+            // วางกึ่งกลางจอและยกขึ้นจากขอบล่างเสมอ ไม่ให้ตกขอบ
+            captionText?.takeIf { it.isNotBlank() }?.let { text ->
+                Text(
+                    text = text,
+                    color = Color.White,
+                    // เต็มจอ (จอใหญ่) ใช้ 20sp · แนวตั้ง 16sp — เดิมเล็กเกินจนอ่านไม่ออก
+                    fontSize = if (isFullscreen) 20.sp else 16.sp,
+                    lineHeight = if (isFullscreen) 27.sp else 22.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(
+                        shadow = Shadow(color = Color.Black.copy(alpha = 0.9f), blurRadius = 8f),
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = if (isFullscreen) 64.dp else 18.dp),
+                )
+            }
             // Top bar overlay kept away from bottom seekbar
             Row(
                 modifier = Modifier

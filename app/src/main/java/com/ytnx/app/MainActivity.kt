@@ -128,10 +128,10 @@ class MainActivity : ComponentActivity() {
     private var storageBytes by mutableStateOf(0L)
     private var availableCaptions by mutableStateOf<List<com.ytnx.api.CaptionTrack>>(emptyList())
     private var selectedCaptionLang by mutableStateOf<String?>(null)
+    /** cue ของภาษาที่เลือก + บรรทัดที่ต้องแสดงตอนนี้ (วาดเองใน Compose) */
+    private var captionCues by mutableStateOf<List<com.ytnx.api.CaptionCue>>(emptyList())
+    private var captionText by mutableStateOf<String?>(null)
 
-    /** สเปกของคลิปที่กำลังเล่น — ใช้ประกอบ media item ใหม่เมื่อสลับภาษาซับ */
-    private data class PlaybackSpec(val video: VideoItem, val uri: String, val isHls: Boolean, val label: String)
-    private var currentSpec: PlaybackSpec? = null
 
     private val downloadJobs = HashMap<String, AtomicBoolean>()
 
@@ -243,6 +243,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val CAPTION_TICK_MS = 250L
+
     private val historyTicker = object : Runnable {
         override fun run() {
             saveHistorySnapshot()
@@ -334,6 +336,7 @@ class MainActivity : ComponentActivity() {
                     downloads = downloads,
                     captions = availableCaptions,
                     selectedCaptionLang = selectedCaptionLang,
+                    captionText = captionText,
                     onSelectCaption = ::selectCaption,
                     onLoadPlayerRelated = { video, mode -> loadPlayerRelated(video, mode) },
                     onSelectTab = { tab -> loadTabFeed(tab) },
@@ -590,82 +593,74 @@ class MainActivity : ComponentActivity() {
     private fun bindPlayerView(view: PlayerView) {
         boundView = view
         view.keepScreenOn = settings.keepScreenOn
-        view.subtitleView?.apply {
-            visibility = android.view.View.VISIBLE
-            // ไม่ใช้สไตล์ที่ฝังมากับไฟล์ (YouTube ใส่พื้นดำทึบ) — เอาแบบตัวขาวล้วน + เงาจาง
-            setApplyEmbeddedStyles(false)
-            setApplyEmbeddedFontSizes(false)
-            setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.6f)
-            setBottomPaddingFraction(0.10f)
-            setStyle(
-                androidx.media3.ui.CaptionStyleCompat(
-                    android.graphics.Color.WHITE,
-                    android.graphics.Color.TRANSPARENT,
-                    android.graphics.Color.TRANSPARENT,
-                    androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
-                    android.graphics.Color.BLACK,
-                    android.graphics.Typeface.SERIF,
-                ),
-            )
-        }
+        // ซับวาดเองใน Compose (CaptionOverlay) — ปิดของ media3 ไม่ให้ซ้อนกัน
+        view.subtitleView?.visibility = android.view.View.GONE
         val player = controller ?: return
         if (view.player !== player) view.player = player
     }
 
-    /** ซับที่จะฝังลง media item — เฉพาะภาษาที่เลือก (ฝังหมดทุกแทร็ก = โหลดไฟล์ซับ 50 ไฟล์ต่อคลิป) */
-    private fun subtitleConfigsFor(lang: String?): List<MediaItem.SubtitleConfiguration> {
-        val track = availableCaptions.firstOrNull { it.languageCode == lang } ?: return emptyList()
-        return listOf(
-            MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(track.url))
-                // media3 รุ่นใหม่ปิด "legacy decoding" — ซับที่ฝังเองต้องประกาศเป็น media3-cues
-                // (ตัว extractor ตรวจเองว่าในไฟล์เป็น VTT/SRT/SSA) ไม่ใช่ text/vtt ตรง ๆ
-                .setMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
-                .setLanguage(track.languageCode)
-                .setLabel(track.label)
-                .setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT)
-                .build(),
-        )
-    }
-
-    private fun buildMediaItem(spec: PlaybackSpec): MediaItem {
-        val subs = subtitleConfigsFor(selectedCaptionLang)
-        return MediaItem.Builder()
-            .setUri(spec.uri)
-            .setMediaId(spec.video.id)
-            .apply {
-                if (spec.isHls) setMimeType(MimeTypes.APPLICATION_M3U8)
-                if (subs.isNotEmpty()) setSubtitleConfigurations(subs)
-            }
+    private fun buildMediaItem(video: VideoItem, uri: String, isHls: Boolean): MediaItem =
+        MediaItem.Builder()
+            .setUri(uri)
+            .setMediaId(video.id)
+            .apply { if (isHls) setMimeType(MimeTypes.APPLICATION_M3U8) }
             .build()
-    }
 
-    private fun textSelectionParams(lang: String?): androidx.media3.common.TrackSelectionParameters? {
-        val player = controller ?: return null
-        return player.trackSelectionParameters.buildUpon().apply {
-            if (lang == null) {
-                setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
-            } else {
-                setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
-                setPreferredTextLanguage(lang)
-            }
-        }.build()
-    }
-
+    /** เลือกภาษาซับ → ดึง cue ของภาษานั้น (null = ปิดซับ) */
     private fun selectCaption(lang: String?) {
         if (lang == selectedCaptionLang) return
         selectedCaptionLang = lang
-        val player = controller ?: return
-        // ระหว่างเล่น: ต้องประกอบ media item ใหม่ (ไฟล์ซับผูกตอน prepare) แล้วกระโดดกลับจุดเดิม
-        val spec = currentSpec
-        if (spec != null && player.currentMediaItem != null) {
-            val pos = player.currentPosition
-            val wasPlaying = player.isPlaying
-            player.setMediaItem(buildMediaItem(spec))
-            player.prepare()
-            if (pos > 0) player.seekTo(pos)
-            if (wasPlaying) player.play()
+        captionText = null
+        captionCues = emptyList()
+        if (lang == null) {
+            cancelCaptionTicker()
+            return
         }
-        textSelectionParams(lang)?.let { player.trackSelectionParameters = it }
+        val track = availableCaptions.firstOrNull { it.languageCode == lang } ?: return
+        loadCaptionCues(track)
+    }
+
+    /** ดึง cue ใน background แล้วเริ่มตัวเลื่อนเวลาเพื่ออัปเดตบรรทัดซับ */
+    private fun loadCaptionCues(track: com.ytnx.api.CaptionTrack) {
+        val videoId = currentVideo?.id
+        thread(name = "yt-captions") {
+            val cues = runCatching { client.fetchCaptionCues(track) }.getOrElse {
+                Log.e(TAG, "captions failed: ${it.message}")
+                emptyList()
+            }
+            runOnUiThread {
+                // ผู้ใช้อาจเปลี่ยนคลิป/ภาษาระหว่างรอ
+                if (currentVideo?.id != videoId || selectedCaptionLang != track.languageCode) return@runOnUiThread
+                captionCues = cues
+                captionText = null
+                if (cues.isEmpty()) {
+                    cancelCaptionTicker()
+                    statusMessage = Lang.tl("คลิปนี้ไม่มีคำบรรยายภาษานี้", "No captions in that language")
+                } else {
+                    startCaptionTicker()
+                }
+            }
+        }
+    }
+
+    private fun startCaptionTicker() {
+        mainHandler.removeCallbacks(captionTicker)
+        mainHandler.post(captionTicker)
+    }
+
+    private fun cancelCaptionTicker() {
+        mainHandler.removeCallbacks(captionTicker)
+        captionText = null
+    }
+
+    private val captionTicker = object : Runnable {
+        override fun run() {
+            if (captionCues.isEmpty()) return
+            val position = controller?.currentPosition ?: 0L
+            val text = com.ytnx.api.CaptionCues.textAt(captionCues, position)
+            if (text != captionText) captionText = text
+            mainHandler.postDelayed(this, CAPTION_TICK_MS)
+        }
     }
 
     /**
@@ -1122,6 +1117,12 @@ class MainActivity : ComponentActivity() {
                     cachedStream = playable
                     cachedStreamVideoId = video.id
                     availableCaptions = result.captions
+                    // จำภาษาที่เคยเลือกไว้ — คลิปถัดไปเปิดซับภาษาเดิมให้อัตโนมัติ
+                    val wanted = selectedCaptionLang
+                    if (wanted != null) {
+                        availableCaptions.firstOrNull { it.languageCode == wanted }
+                            ?.let { loadCaptionCues(it) }
+                    }
                     val resume = resumeAtMs ?: if (resumeFromHistory) resumePositionFor(video.id) else 0L
                     startPlayback(
                         merged,
@@ -1171,10 +1172,8 @@ class MainActivity : ComponentActivity() {
         }
         pendingPlayback = null
         boundView?.player = c
-        val spec = PlaybackSpec(video, uri, isHls, label)
-        currentSpec = spec
-        c.setMediaItem(buildMediaItem(spec))
-        textSelectionParams(selectedCaptionLang)?.let { c.trackSelectionParameters = it }
+        c.setMediaItem(buildMediaItem(video, uri, isHls))
+        captionText = null
         c.prepare()
         if (resumeMs > RESUME_MIN_MS) {
             c.seekTo(resumeMs)

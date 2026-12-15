@@ -159,4 +159,9 @@
 - **UI**: ชิป "CC" บนตัวเล่น (แดง + รหัสภาษาเมื่อเปิด) · ชีตเลือกภาษา (ปิด / ภาษาของเครื่องขึ้นก่อน / ที่เหลือตาม YouTube) · ซับสไตล์เดียวกับทีวี = ตัวขาวล้วน serif ไม่มีพื้นดำ + เงาจาง (`subtitleView` ใน `bindPlayerView`)
 - **ดีขึ้นสำหรับ debug**: ข้อความ "เล่นไม่ได้ชั่วคราว" แสดงรหัส error ต่อท้ายเมื่อ build เป็น debuggable (`ERROR_CODE_...`) — ครั้งหน้าจะรู้สาเหตุทันที
 - ทดสอบ Infinix X6532 (Wireless debugging `192.168.1.78:35043`): เปิดซับไทยแล้วขึ้นตรงเวลา, ไม่มี error ใน logcat, เล่นเต็มจอ/slide ปกติ
-- **ยังค้าง**: ตัวอักษรซับล้นขอบซ้าย/ล่าง (บรรทัดไทยยาวไม่มีช่องว่าง + SubtitleView ของ media3) — ทางแก้ที่เลือกไว้: วาดซับเองด้วย Compose overlay เหมือนฝั่งทีวี
+- **วาดซับเองด้วย Compose แล้ว** (15 ธ.ค. 2026 ต่อมา): `SubtitleView` ของ media3 จัดตำแหน่งบรรทัดไทยยาวผิด → ตัวหนังสือล้นขอบซ้าย/ล่าง แก้ไม่หายด้วยการลดขนาด
+  - `yt-api/Captions.kt` (`CaptionCues.fromJson3` + `textAt`) ย้ายจาก `ytnx_tv` · `InnertubeClient.fetchCaptionCues(track)` ขอ `&fmt=json3`
+  - `MainActivity`: `captionCues`/`captionText` + `captionTicker` (250ms อ่าน `controller.currentPosition`) · เลือกภาษาแล้วดึง cue ทันที (ไม่ต้อง prepare ใหม่ = สลับภาษาไม่สะดุด) · จำภาษาไว้ใช้กับคลิปถัดไป
+  - UI: `PhonePlayerScreen` วาด `Text` ในกล่องวิดีโอ — `textAlign = Center`, `maxLines 3`, เงาดำ blur 8, เยื้องล่าง 18dp (แนวตั้ง) / 64dp (เต็มจอ), ขนาด 16sp แนวตั้ง · 20sp เต็มจอ
+  - ปิด `subtitleView` ของ media3 (`View.GONE`) และถอดโค้ด merge subtitle ใน `YtnxMediaSourceFactory` ออก (ไม่ต้องใช้แล้ว)
+  - ทดสอบ Infinix X6532: แนวตั้ง 2 บรรทัดกึ่งกลางไม่ล้นจอ · เต็มจอ 1 บรรทัดขนาด 20sp อยู่เหนือขอบล่าง
