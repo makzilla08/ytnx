@@ -1185,7 +1185,8 @@ private fun PhonePlayerScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .padding(bottom = if (isFullscreen) 64.dp else 18.dp),
+                        // ระยะเหนือขอบล่าง = 1.5 เท่าของความสูงฟอนต์ (16sp→24dp, 20sp→30dp)
+                        .padding(bottom = if (isFullscreen) 30.dp else 24.dp),
                 )
             }
             // Top bar overlay kept away from bottom seekbar
