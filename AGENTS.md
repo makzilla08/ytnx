@@ -1,7 +1,12 @@
-# AGENTS.md — ytnx (แอป YouTube ไร้โฆษณา TV + มือถือ)
+# AGENTS.md — ytnx (แอป YouTube ไร้โฆษณา — **โครงการนี้ = มือถือ**)
 
 ## ภาพรวม (1 บรรทัด)
-แอป open-source เล่น YouTube ไม่มีโฆษณา (by construction, ไม่ใช่ ad-blocker) บน Android TV + มือถือ · Kotlin + Media3 + Compose · เริ่ม 5 ธ.ค. 2026
+แอป open-source เล่น YouTube ไม่มีโฆษณา (by construction, ไม่ใช่ ad-blocker) · Kotlin + Media3 + Compose · เริ่ม 5 ธ.ค. 2026
+
+## ขอบเขตโปรเจค (สำคัญ)
+- **`~/Projects/ytnx` (ที่นี่) = แอปมือถือ** `com.ytnx.app` · build ด้วย flavor `phone` (`assemblePhoneDebug`) · โค้ด UI อยู่ `app/src/phone/`
+- **`~/Projects/ytnx_tv` = แอปทีวี** `com.ytnx.app.tv` — แยกโปรเจคต่างหาก ไม่ใช่ flavor ของที่นี่ · งานทีวีไปทำที่นี่
+- `app/src/tv/` ในโปรเจคนี้เป็นของเก่าที่ค้างไว้ — ไม่ต้องแก้ ไม่ต้อง revert งานทีวีจากที่นี่
 
 ## เอกสารคู่มือ (อ่านก่อนเริ่มงานเสมอ)
 - `docs/DESIGN-REQUIREMENTS.md` — ข้อกำหนด+ADR+milestone (ไกด์หลัก)
