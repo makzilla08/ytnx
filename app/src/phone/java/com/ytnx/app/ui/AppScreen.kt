@@ -86,6 +86,9 @@ fun AppScreen(
     history: List<HistoryEntry>,
     settings: YtnxSettings,
     downloads: List<OfflineItem>,
+    captions: List<com.ytnx.api.CaptionTrack> = emptyList(),
+    selectedCaptionLang: String? = null,
+    onSelectCaption: (String?) -> Unit = {},
     onLoadPlayerRelated: (VideoItem, String) -> Unit,
     onLoadComments: (String) -> Unit,
     onLoadMoreComments: () -> Unit,
@@ -349,6 +352,9 @@ fun AppScreen(
                     onOpenChannel = { openChannelScreen(it) },
                     bindPlayerView = onBindPlayerView,
                     detachPlayerView = onDetachPlayerView,
+                    captions = captions,
+                    selectedCaptionLang = selectedCaptionLang,
+                    onSelectCaption = onSelectCaption,
                 )
             } else if (openChannel != null) {
                 val target = openChannel!!
@@ -890,12 +896,12 @@ private fun PhoneLibraryScreen(
                                 .padding(10.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                val context = LocalContext.current
+                                val thumb = remember(item.video.id, item.state) {
+                                    OfflineDownloader.thumbModel(context, item.video.id, item.video.thumbnailUrl)
+                                }
                                 AsyncImage(
-                                    model = OfflineDownloader.thumbModel(
-                                        LocalContext.current,
-                                        item.video.id,
-                                        item.video.thumbnailUrl,
-                                    ),
+                                    model = thumb,
                                     contentDescription = item.video.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.width(104.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)),
@@ -1100,11 +1106,21 @@ private fun PhonePlayerScreen(
     onOpenChannel: (VideoItem) -> Unit,
     bindPlayerView: (PlayerView) -> Unit,
     detachPlayerView: (PlayerView) -> Unit,
+    captions: List<com.ytnx.api.CaptionTrack> = emptyList(),
+    selectedCaptionLang: String? = null,
+    onSelectCaption: (String?) -> Unit = {},
 ) {
     var detailsExpanded by remember { mutableStateOf(false) }
     var relatedTab by remember { mutableIntStateOf(0) } // 0=คิวเล่น, 1=คล้ายกัน, 2=จากช่องนี้, 3=ความคิดเห็น
     val displayList = if (relatedTab == 0) queueVideos else relatedResults
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
+    var showCaptionDialog by remember { mutableStateOf(false) }
+    // ภาษาของเครื่องขึ้นก่อน — คลิปหนึ่งมีซับได้ 40-50 ภาษา ถ้าเรียงตาม YouTube จะหาของไทยยาก
+    val orderedCaptions = remember(captions) {
+        val dev = java.util.Locale.getDefault().language
+        val (first, rest) = captions.partition { it.languageCode.substringBefore('-') == dev }
+        first + rest
+    }
 
     // เปิดแท็บความคิดเห็นแล้วค่อยโหลด (ไม่กินเน็ตถ้าไม่ดู)
     LaunchedEffect(video.id, relatedTab) {
@@ -1158,16 +1174,101 @@ private fun PhonePlayerScreen(
                 ) {
                     Icon(Icons.Default.KeyboardArrowDown, contentDescription = Lang.tl("ย่อ", "Collapse"), tint = TextPrimary)
                 }
-                IconButton(
-                    onClick = onToggleFullscreen,
-                    modifier = Modifier.clip(CircleShape).background(Color(0x66000000)),
-                ) {
-                    Icon(
-                        imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                        contentDescription = Lang.tl("เต็มจอ", "Fullscreen"),
-                        tint = TextPrimary,
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (captions.isNotEmpty()) {
+                        val chipBg = if (selectedCaptionLang != null) AccentRed else Color(0x66000000)
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(chipBg)
+                                .clickable { showCaptionDialog = true }
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = selectedCaptionLang?.uppercase() ?: "CC",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onToggleFullscreen,
+                        modifier = Modifier.clip(CircleShape).background(Color(0x66000000)),
+                    ) {
+                        Icon(
+                            imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = Lang.tl("เต็มจอ", "Fullscreen"),
+                            tint = TextPrimary,
+                        )
+                    }
                 }
+            }
+            if (showCaptionDialog) {
+                AlertDialog(
+                    onDismissRequest = { showCaptionDialog = false },
+                    containerColor = BgElevated,
+                    titleContentColor = TextPrimary,
+                    textContentColor = TextPrimary,
+                    title = { Text(Lang.tl("เลือกภาษาซับไตเติล", "Subtitles"), fontSize = 16.sp, fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selectedCaptionLang == null) BgSurface else Color.Transparent)
+                                    .clickable {
+                                        onSelectCaption(null)
+                                        showCaptionDialog = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = Lang.tl("ปิดซับไตเติล", "Off"),
+                                    color = if (selectedCaptionLang == null) AccentRed else TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (selectedCaptionLang == null) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            }
+                            orderedCaptions.forEach { cap ->
+                                val active = selectedCaptionLang == cap.languageCode
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (active) BgSurface else Color.Transparent)
+                                        .clickable {
+                                            onSelectCaption(cap.languageCode)
+                                            showCaptionDialog = false
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = if (cap.isAutoGenerated && !cap.label.contains("auto", true)) {
+                                            "${cap.label} (Auto)"
+                                        } else {
+                                            cap.label
+                                        },
+                                        color = if (active) AccentRed else TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showCaptionDialog = false }) {
+                            Text(Lang.tl("ปิด", "Close"), color = TextSecondary)
+                        }
+                    },
+                )
             }
             val notice = statusMessage
             val showNotice = notice != null &&

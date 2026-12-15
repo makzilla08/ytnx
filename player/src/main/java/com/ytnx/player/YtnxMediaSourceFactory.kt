@@ -3,10 +3,15 @@ package com.ytnx.player
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.text.SubtitleExtractor
+import androidx.media3.extractor.text.webvtt.WebvttParser
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.hls.playlist.DefaultHlsPlaylistParserFactory
@@ -16,6 +21,8 @@ import androidx.media3.exoplayer.hls.playlist.HlsPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParserFactory
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.ParsingLoadable
 import java.io.ByteArrayInputStream
@@ -34,20 +41,59 @@ import java.io.InputStream
  *
  * พร้อมกันนั้นก็ตัดเสียงพากย์อัตโนมัติ (auto-dub) ออกจาก master ด้วย — YouTube ตั้ง
  * DEFAULT=NO ให้ทุกแทร็ก แล้วตัวเล่นจะหยิบตัวแรก (อังกฤษ) แทนต้นฉบับ (ดู [HlsAudioTracks])
+ *
+ * คำบรรยาย (side-loaded .vtt) ต่อท้ายด้วย [MergingMediaSource] — ดู [subtitleSource]
  */
 @OptIn(markerClass = [UnstableApi::class])
-class YtnxMediaSourceFactory(context: Context) : MediaSource.Factory {
+class YtnxMediaSourceFactory(private val context: Context) : MediaSource.Factory {
 
     private val delegate = DefaultMediaSourceFactory(context)
     private val hls: HlsMediaSource.Factory =
         HlsMediaSource.Factory(DefaultDataSource.Factory(context))
             .setPlaylistParserFactory(AvcOnlyPlaylistParserFactory())
 
+    /**
+     * ตัวโหลดไฟล์คำบรรยาย — YouTube timedtext ไม่ชอบ UA ของ ExoPlayer
+     * จึงส่ง UA แบบเบราว์เซอร์ไป (ทดสอบจาก PC: ได้ 200 + `WEBVTT` เมื่อใส่ UA ที่ดูเป็นแอปจริง)
+     */
+    private val subtitleHttpFactory = DefaultHttpDataSource.Factory()
+        .setUserAgent(
+            "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
+        )
+        .setAllowCrossProtocolRedirects(true)
+
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val mime = mediaItem.localConfiguration?.mimeType
         val uri = mediaItem.localConfiguration?.uri?.toString().orEmpty()
         val looksHls = mime == MimeTypes.APPLICATION_M3U8 || uri.contains(".m3u8", ignoreCase = true)
-        return if (looksHls) hls.createMediaSource(mediaItem) else delegate.createMediaSource(mediaItem)
+        val baseSource = if (looksHls) hls.createMediaSource(mediaItem) else delegate.createMediaSource(mediaItem)
+        val subs = mediaItem.localConfiguration?.subtitleConfigurations.orEmpty()
+        if (subs.isEmpty()) return baseSource
+        val subSources = subs.map { subtitleSource(it) }
+        return MergingMediaSource(baseSource, *subSources.toTypedArray())
+    }
+
+    /**
+     * แหล่งซับแบบ side-loaded: ProgressiveMediaSource ที่มี extractor ตัวเดียว
+     *
+     * ทำไมไม่ใช้ SingleSampleMediaSource: media3 1.5 ปิด legacy decoding แล้ว
+     * (เจอจริง: `Legacy decoding is disabled, can't handle text/vtt samples
+     * (expected application/x-media3-cues)`) และ SingleSampleMediaSource ไม่มีช่องให้ใส่
+     * SubtitleParser → ต้องประกอบเอง: [SubtitleExtractor] แปลง VTT เป็น cue
+     * ที่ TextRenderer อ่านได้ แล้วจึงเอาไป merge กับแหล่งวิดีโอ
+     */
+    private fun subtitleSource(sub: MediaItem.SubtitleConfiguration): MediaSource {
+        val format = Format.Builder()
+            .setSampleMimeType(MimeTypes.TEXT_VTT)
+            .setLanguage(sub.language)
+            .setLabel(sub.label)
+            .setId(sub.id ?: sub.uri.toString())
+            .build()
+        val extractors = ExtractorsFactory { arrayOf(SubtitleExtractor(WebvttParser(), format)) }
+        return ProgressiveMediaSource
+            .Factory(DefaultDataSource.Factory(context, subtitleHttpFactory), extractors)
+            .createMediaSource(MediaItem.Builder().setUri(sub.uri).build())
     }
 
     override fun getSupportedTypes(): IntArray = delegate.supportedTypes

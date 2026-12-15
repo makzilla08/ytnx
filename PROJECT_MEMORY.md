@@ -137,3 +137,26 @@
 - **ANR ตอนลบ/วัดพื้นที่ (สาเหตุจริง)**: `OfflineDownloader.delete()` + `totalBytes()` เดินไฟล์หลายพัน segment บน main thread → "Input dispatching timed out" (trace `/data/anr/anr_2026-12-12-16-36-58-057`) · แก้เป็น `deleteOfflineInBackground()` + `refreshStorageBytes()` (thread + `storageBytes` ผ่าน `runOnUiThread`) — ทดสอบลบบนเครื่องจริงแล้วแอปไม่ค้าง
 - ทดสอบ Infinix X6532: ดาวน์โหลด `78uURXI_MQI` → `master.m3u8` มี `NAME="ไทย - original",LANGUAGE="th"` (ยืนยันด้วย `run-as`) · คลัง 20 รายการ เมนู ⋮ ใช้งานได้ · เล่นออฟไลน์ได้ใน release build · เพิ่ม "ดูภายหลัง" 7→8 สำเร็จ · `session_queue_json` มีคลิปที่เพิ่มจากคลัง
 - versionCode 10 / versionName 0.4-m6 · APK: `dist/ytnx-0.4-m6-phone-release-debugkey.apk`
+
+## 14 ธ.ค. 2026 — UI 2 ภาษา (ไทย/อังกฤษ) ในตั้งค่า (commit 4b3ca4f, ยังไม่ push)
+- ตั้งค่า > ภาษา: **ตามเครื่อง (System)** / **ไทย** / **English** — ค่าเริ่มต้น = ตามเครื่อง (เครื่องภาษาไทย → ไทย, อื่น ๆ → อังกฤษ) · แตะเปลี่ยนได้ทันทีทั้งแอปโดยไม่ต้องปิด/เปิดใหม่
+- สถาปัตยกรรม: `app/src/main/java/com/ytnx/app/i18n/Lang.kt` — `Lang.tl(th, en)` อ่าน `Lang.current` (Compose mutableState) จึง recompose เอง · `AppLanguage {SYSTEM,THAI,ENGLISH}` · `LanguageSection.kt` = ตัวเลือกในตั้งค่าใช้ร่วม phone+TV
+- เก็บค่า: `YtnxSettings.language` ("system"|"th"|"en") → `YtnxStore` key `settings_language` · `MainActivity.onCreate` เรียก `Lang.apply(settings.language)` และ apply ซ้ำใน `onSettingsChange`
+- แปล 189 literal: phone AppScreen 108, tv AppScreen 36, MainActivity 31, OfflineDownloader 14 (codemod: `/tmp/ytnx/codemod_i18n.py` + mapping `/tmp/ytnx/i18n.tsv` — `/tmp` หายได้)
+- **ไม่แปล (ตั้งใจ)**: ชื่อแท็บ/เพลย์ลิสต์/คิวเพราะเป็นข้อมูลผู้ใช้ที่ persist, ค่าคงที่ `YtnxSettings.AUDIO_ONLY` (เก็บไทยเดิม แต่แสดงเป็น Audio only ด้วย `qualityLabel()`), `HOME_NEWS_QUERY` (คำค้นหา YouTube), ข้อความใน log, เมตาดาต้าในไฟล์ .m3u8
+- แก้เลย์เอาต์ตาม: บาร์ล่าง "Subscriptions" เคยขึ้น 2 บรรทัด → font 9sp + maxLines 1 + softWrap false; ข้อความสวิตช์ตั้งค่าเพิ่ม `weight(1f)` ไม่ให้ชนปุ่ม
+- ทดสอบจริงบน Infinix X6532 (debug APK, Wi‑Fi adb `192.168.1.91:43927`): เปลี่ยนเป็นภาษาอังกฤษเห็นผลทันทีใน Settings/Home/Library, กลับไทยได้, รีสตาร์ทแล้วคงค่า · สกรีนช็อต `~/Pictures/ytnx-i18n-2026-12-14/`
+- **ขอบเขต: เฉพาะมือถือ** — ผู้ใช้สั่ง "ทำเฉพาะกับมือถือ" จึง revert TV ออกทั้งหมด (commit ถัดมา): `app/src/tv/.../AppScreen.kt` กลับเป็นเวอร์ชันก่อน i18n ไม่มีตัวเลือกภาษาและใช้ข้อความไทยเหมือนเดิม · ไฟล์ shared (Lang/i18n) ยังอยู่แต่ TV ไม่เรียกใช้
+- build `:app:assemblePhoneDebug` + `:app:assembleTvDebug` ผ่านทั้งคู่
+- ยังค้างจากก่อนหน้า: เช็ก resizeMode ออก fullscreen, baseline profile, muxed=0 จาก VISIONOS (ไม่มีเสียงถ้า fallback)
+
+## 15 ธ.ค. 2026 — ซับไตเติลบนมือถือ (เลือกภาษาได้) + แก้ "เล่นไม่ได้ชั่วคราว"
+- **อาการผู้ใช้**: เล่นวิดีโอไม่ได้ทั้งแบบสดและจากคลัง ขึ้น "เล่นไม่ได้ชั่วคราว"
+- **สาเหตุจริง (logcat เครื่องจริง)**: `ERROR_CODE_FAILED_RUNTIME_CHECK` → `IllegalStateException: Legacy decoding is disabled, can't handle text/vtt samples (expected application/x-media3-cues)`
+  - โค้ดซับช่วงแรกแปะ `SubtitleConfiguration` **ทุกแทร็ก (คลิปหนึ่งมี 40–50 ภาษา)** ลง media item ทุกคลิป + ใช้ `SingleSampleMediaSource` (media3 1.5 ไม่มีช่องใส่ `SubtitleParser`) → ตัวเล่นล้มก่อนเริ่มเล่น
+  - `availableCaptions` ไม่ถูกล้างตอนเปลี่ยนคลิป → เล่นจากคลัง (ไฟล์ local ไม่ fetch ใหม่) ยังแปะซับของคลิปเก่า → พังด้วย
+- **แก้**: `YtnxMediaSourceFactory.subtitleSource()` = `ProgressiveMediaSource` + `SubtitleExtractor(WebvttParser(), format)` แล้ว merge ด้วย `MergingMediaSource` · แนบเฉพาะภาษาที่เลือก (ไม่ใช่ 50) · `playVideo()` ล้าง `availableCaptions` ทุกครั้ง · `selectCaption()` ประกอบ media item ใหม่แล้ว seek กลับจุดเดิม (สลับภาษาได้ระหว่างเล่น)
+- **UI**: ชิป "CC" บนตัวเล่น (แดง + รหัสภาษาเมื่อเปิด) · ชีตเลือกภาษา (ปิด / ภาษาของเครื่องขึ้นก่อน / ที่เหลือตาม YouTube) · ซับสไตล์เดียวกับทีวี = ตัวขาวล้วน serif ไม่มีพื้นดำ + เงาจาง (`subtitleView` ใน `bindPlayerView`)
+- **ดีขึ้นสำหรับ debug**: ข้อความ "เล่นไม่ได้ชั่วคราว" แสดงรหัส error ต่อท้ายเมื่อ build เป็น debuggable (`ERROR_CODE_...`) — ครั้งหน้าจะรู้สาเหตุทันที
+- ทดสอบ Infinix X6532 (Wireless debugging `192.168.1.78:35043`): เปิดซับไทยแล้วขึ้นตรงเวลา, ไม่มี error ใน logcat, เล่นเต็มจอ/slide ปกติ
+- **ยังค้าง**: ตัวอักษรซับล้นขอบซ้าย/ล่าง (บรรทัดไทยยาวไม่มีช่องว่าง + SubtitleView ของ media3) — ทางแก้ที่เลือกไว้: วาดซับเองด้วย Compose overlay เหมือนฝั่งทีวี

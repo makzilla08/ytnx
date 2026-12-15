@@ -126,6 +126,12 @@ class MainActivity : ComponentActivity() {
     private var settings by mutableStateOf(YtnxSettings())
     private var downloads by mutableStateOf<List<OfflineItem>>(emptyList())
     private var storageBytes by mutableStateOf(0L)
+    private var availableCaptions by mutableStateOf<List<com.ytnx.api.CaptionTrack>>(emptyList())
+    private var selectedCaptionLang by mutableStateOf<String?>(null)
+
+    /** สเปกของคลิปที่กำลังเล่น — ใช้ประกอบ media item ใหม่เมื่อสลับภาษาซับ */
+    private data class PlaybackSpec(val video: VideoItem, val uri: String, val isHls: Boolean, val label: String)
+    private var currentSpec: PlaybackSpec? = null
 
     private val downloadJobs = HashMap<String, AtomicBoolean>()
 
@@ -326,6 +332,9 @@ class MainActivity : ComponentActivity() {
                     history = history,
                     settings = settings,
                     downloads = downloads,
+                    captions = availableCaptions,
+                    selectedCaptionLang = selectedCaptionLang,
+                    onSelectCaption = ::selectCaption,
                     onLoadPlayerRelated = { video, mode -> loadPlayerRelated(video, mode) },
                     onSelectTab = { tab -> loadTabFeed(tab) },
                     onRefreshTab = { tab -> loadTabFeed(tab, force = true) },
@@ -543,8 +552,16 @@ class MainActivity : ComponentActivity() {
         PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
         -> Lang.tl("เครื่องเล่นวิดีโอนี้ไม่ได้", "This device can't play this video")
         PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW -> Lang.tl("หลุดจากไลฟ์สด — กำลังกลับไปจุดล่าสุด", "Fell behind the live edge — returning to the latest point")
-        else -> Lang.tl("เล่นไม่ได้ชั่วคราว", "Temporarily unable to play")
+        // แสดงรหัส error เฉพาะ build ที่ debuggable — เอาไว้รู้สาเหตุจริงเวลาเจอ "เล่นไม่ได้"
+        else -> if (isDebuggable()) {
+            Lang.tl("เล่นไม่ได้ชั่วคราว (${error.errorCodeName})", "Temporarily unable to play (${error.errorCodeName})")
+        } else {
+            Lang.tl("เล่นไม่ได้ชั่วคราว", "Temporarily unable to play")
+        }
     }
+
+    private fun isDebuggable(): Boolean =
+        (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
     /**
      * กู้การเล่น: ใช้ URL เดิมที่เพิ่งดึงมา (re-prepare ที่ตำแหน่งเดิม) ก่อน — ไม่ต้องยิงเน็ตใหม่
@@ -573,8 +590,82 @@ class MainActivity : ComponentActivity() {
     private fun bindPlayerView(view: PlayerView) {
         boundView = view
         view.keepScreenOn = settings.keepScreenOn
+        view.subtitleView?.apply {
+            visibility = android.view.View.VISIBLE
+            // ไม่ใช้สไตล์ที่ฝังมากับไฟล์ (YouTube ใส่พื้นดำทึบ) — เอาแบบตัวขาวล้วน + เงาจาง
+            setApplyEmbeddedStyles(false)
+            setApplyEmbeddedFontSizes(false)
+            setFractionalTextSize(androidx.media3.ui.SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.6f)
+            setBottomPaddingFraction(0.10f)
+            setStyle(
+                androidx.media3.ui.CaptionStyleCompat(
+                    android.graphics.Color.WHITE,
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT,
+                    androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                    android.graphics.Color.BLACK,
+                    android.graphics.Typeface.SERIF,
+                ),
+            )
+        }
         val player = controller ?: return
         if (view.player !== player) view.player = player
+    }
+
+    /** ซับที่จะฝังลง media item — เฉพาะภาษาที่เลือก (ฝังหมดทุกแทร็ก = โหลดไฟล์ซับ 50 ไฟล์ต่อคลิป) */
+    private fun subtitleConfigsFor(lang: String?): List<MediaItem.SubtitleConfiguration> {
+        val track = availableCaptions.firstOrNull { it.languageCode == lang } ?: return emptyList()
+        return listOf(
+            MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(track.url))
+                // media3 รุ่นใหม่ปิด "legacy decoding" — ซับที่ฝังเองต้องประกาศเป็น media3-cues
+                // (ตัว extractor ตรวจเองว่าในไฟล์เป็น VTT/SRT/SSA) ไม่ใช่ text/vtt ตรง ๆ
+                .setMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
+                .setLanguage(track.languageCode)
+                .setLabel(track.label)
+                .setSelectionFlags(androidx.media3.common.C.SELECTION_FLAG_DEFAULT)
+                .build(),
+        )
+    }
+
+    private fun buildMediaItem(spec: PlaybackSpec): MediaItem {
+        val subs = subtitleConfigsFor(selectedCaptionLang)
+        return MediaItem.Builder()
+            .setUri(spec.uri)
+            .setMediaId(spec.video.id)
+            .apply {
+                if (spec.isHls) setMimeType(MimeTypes.APPLICATION_M3U8)
+                if (subs.isNotEmpty()) setSubtitleConfigurations(subs)
+            }
+            .build()
+    }
+
+    private fun textSelectionParams(lang: String?): androidx.media3.common.TrackSelectionParameters? {
+        val player = controller ?: return null
+        return player.trackSelectionParameters.buildUpon().apply {
+            if (lang == null) {
+                setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
+            } else {
+                setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, false)
+                setPreferredTextLanguage(lang)
+            }
+        }.build()
+    }
+
+    private fun selectCaption(lang: String?) {
+        if (lang == selectedCaptionLang) return
+        selectedCaptionLang = lang
+        val player = controller ?: return
+        // ระหว่างเล่น: ต้องประกอบ media item ใหม่ (ไฟล์ซับผูกตอน prepare) แล้วกระโดดกลับจุดเดิม
+        val spec = currentSpec
+        if (spec != null && player.currentMediaItem != null) {
+            val pos = player.currentPosition
+            val wasPlaying = player.isPlaying
+            player.setMediaItem(buildMediaItem(spec))
+            player.prepare()
+            if (pos > 0) player.seekTo(pos)
+            if (wasPlaying) player.play()
+        }
+        textSelectionParams(lang)?.let { player.trackSelectionParameters = it }
     }
 
     /**
@@ -993,6 +1084,8 @@ class MainActivity : ComponentActivity() {
         currentVideo = video
         isLoadingStream = true
         statusMessage = Lang.tl("กำลังเชื่อมต่อสตรีม...", "Connecting to the stream…")
+        // ล้างรายการซับของคลิปก่อนหน้า — กันเปิดชีตแล้วเห็นภาษาของคลิปเก่า
+        availableCaptions = emptyList()
         // คลิปใหม่ = ความคิดเห็นชุดใหม่ (ล้างของเก่า กันโชว์ผิดคลิป)
         if (commentsVideoId != video.id) {
             commentsRequestId++
@@ -1028,6 +1121,7 @@ class MainActivity : ComponentActivity() {
                     currentVideo = merged
                     cachedStream = playable
                     cachedStreamVideoId = video.id
+                    availableCaptions = result.captions
                     val resume = resumeAtMs ?: if (resumeFromHistory) resumePositionFor(video.id) else 0L
                     startPlayback(
                         merged,
@@ -1077,12 +1171,10 @@ class MainActivity : ComponentActivity() {
         }
         pendingPlayback = null
         boundView?.player = c
-        val item = MediaItem.Builder()
-            .setUri(uri)
-            .setMediaId(video.id)
-            .apply { if (isHls) setMimeType(MimeTypes.APPLICATION_M3U8) }
-            .build()
-        c.setMediaItem(item)
+        val spec = PlaybackSpec(video, uri, isHls, label)
+        currentSpec = spec
+        c.setMediaItem(buildMediaItem(spec))
+        textSelectionParams(selectedCaptionLang)?.let { c.trackSelectionParameters = it }
         c.prepare()
         if (resumeMs > RESUME_MIN_MS) {
             c.seekTo(resumeMs)
