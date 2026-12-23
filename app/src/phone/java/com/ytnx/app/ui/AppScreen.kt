@@ -111,6 +111,10 @@ fun AppScreen(
     onDownload: (VideoItem) -> Unit,
     onCancelDownload: (String) -> Unit,
     onDeleteDownload: (OfflineItem) -> Unit,
+    onDeleteDownloads: (Set<String>) -> Unit = {},
+    librarySort: com.ytnx.app.ui.model.LibrarySort = com.ytnx.app.ui.model.LibrarySort.DATE,
+    librarySortDesc: Boolean = true,
+    onLibrarySortChange: (com.ytnx.app.ui.model.LibrarySort, Boolean) -> Unit = { _, _ -> },
     storageBytes: Long,
     onDeleteAllDownloads: () -> Unit,
     onSettingsChange: (YtnxSettings) -> Unit,
@@ -215,9 +219,16 @@ fun AppScreen(
         return true
     }
 
+    // The playback-ended callback lives longer than a single recomposition.
+    // Keep it pointed at the latest queue/settings instead of capturing the
+    // initially empty queue.
+    val latestAdvanceQueue by rememberUpdatedState {
+        if (settings.autoplayNext) advanceQueue()
+    }
+
     LaunchedEffect(settings.autoplayNext) {
         onRegisterPlaybackEnded {
-            if (settings.autoplayNext) advanceQueue()
+            latestAdvanceQueue()
         }
     }
 
@@ -459,13 +470,14 @@ fun AppScreen(
                         playlists = playlists,
                         onPlayPlaylist = { pl ->
                             if (pl.videos.isNotEmpty()) {
-                                activeQueue = pl.videos
-                                onPlayVideo(pl.videos.first())
+                                val first = pl.videos.first()
+                                activeQueue = pl.videos.drop(1)
+                                onPlayVideo(first)
                                 showFullPlayer = true
                             }
                         },
                         onPlayVideo = { pl, v ->
-                            activeQueue = pl.videos
+                            activeQueue = pl.videos.dropWhile { it.id != v.id }.drop(1)
                             onPlayVideo(v)
                             showFullPlayer = true
                         },
@@ -497,6 +509,10 @@ fun AppScreen(
                         onOpenOfflineMenu = { item ->
                             openActionMenu(item.video, Lang.tl("ลบออกจากเครื่อง", "Delete from device")) { onDeleteDownload(item) }
                         },
+                        onDeleteDownloads = onDeleteDownloads,
+                        sort = librarySort,
+                        sortDesc = librarySortDesc,
+                        onSortChange = onLibrarySortChange,
                     )
                 }
             }
@@ -563,7 +579,17 @@ fun AppScreen(
                 actionMenuVideo = null
                 openChannelScreen(target)
             },
-            showDownload = downloads.none { it.video.id == target.id && it.state != DownloadState.FAILED },
+            // ต้องมีปุ่มดาวน์โหลดให้กดซ้ำเมื่อ "ล้มเหลว" หรือ "โหลดไม่จบ"
+            // (เดิมเช็คแค่ FAILED → รายการ INTERRUPTED ไม่มีปุ่มเลย = กดโหลดต่อไม่ได้)
+            showDownload = downloads.none {
+                it.video.id == target.id &&
+                    it.state != DownloadState.FAILED &&
+                    it.state != DownloadState.INTERRUPTED
+            },
+            retryDownload = downloads.any {
+                it.video.id == target.id &&
+                    (it.state == DownloadState.FAILED || it.state == DownloadState.INTERRUPTED)
+            },
             deleteLabel = actionMenuDeleteLabel,
             onDelete = actionMenuDelete?.let { fn ->
                 {
@@ -828,7 +854,24 @@ private fun PhoneLibraryScreen(
     onClearHistory: () -> Unit,
     onOpenOfflineMenu: (OfflineItem) -> Unit,
     onOpenHistoryMenu: (VideoItem) -> Unit,
+    onDeleteDownloads: (Set<String>) -> Unit = {},
+    sort: com.ytnx.app.ui.model.LibrarySort = com.ytnx.app.ui.model.LibrarySort.DATE,
+    sortDesc: Boolean = true,
+    onSortChange: (com.ytnx.app.ui.model.LibrarySort, Boolean) -> Unit = { _, _ -> },
 ) {
+    // โหมดเลือกหลายรายการ (แตะ "เลือก" ที่หัวคลัง)
+    var selecting by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val collator = remember { java.text.Collator.getInstance(java.util.Locale("th", "TH")) }
+    val sortedDownloads = remember(downloads, sort, sortDesc) {
+        val bySort = when (sort) {
+            com.ytnx.app.ui.model.LibrarySort.DATE -> downloads.sortedBy { it.savedAt }
+            com.ytnx.app.ui.model.LibrarySort.SIZE -> downloads.sortedBy { it.bytes }
+            com.ytnx.app.ui.model.LibrarySort.NAME ->
+                downloads.sortedWith { a, b -> collator.compare(a.video.title, b.video.title) }
+        }
+        if (sortDesc) bySort.asReversed() else bySort
+    }
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 10.dp),
@@ -836,9 +879,72 @@ private fun PhoneLibraryScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(Lang.tl("คลังของฉัน", "My library"), color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            if (section == 1 && history.isNotEmpty()) {
-                TextButton(onClick = onClearHistory) {
-                    Text(Lang.tl("ล้างประวัติ", "Clear history"), color = AccentRed, fontSize = 12.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (section == 0 && downloads.any { it.state == DownloadState.DONE || it.state == DownloadState.INTERRUPTED }) {
+                    TextButton(onClick = {
+                        selecting = !selecting
+                        if (!selecting) selectedIds = emptySet()
+                    }) {
+                        Text(
+                            if (selecting) Lang.tl("ยกเลิก", "Cancel") else Lang.tl("เลือก", "Select"),
+                            color = if (selecting) AccentRed else TextSecondary,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+                if (section == 1 && history.isNotEmpty()) {
+                    TextButton(onClick = onClearHistory) {
+                        Text(Lang.tl("ล้างประวัติ", "Clear history"), color = AccentRed, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        // แถบจัดการตอนอยู่โหมดเลือกหลายรายการ
+        if (selecting) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    Lang.tl("เลือกแล้ว ${selectedIds.size} รายการ", "${selectedIds.size} selected"),
+                    color = TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val deletable = sortedDownloads.filter {
+                        it.state != DownloadState.RUNNING && it.state != DownloadState.QUEUED
+                    }
+                    TextButton(onClick = {
+                        selectedIds = if (selectedIds.size >= deletable.size) {
+                            emptySet()
+                        } else {
+                            deletable.map { it.video.id }.toSet()
+                        }
+                    }) {
+                        Text(
+                            if (selectedIds.size >= deletable.size && deletable.isNotEmpty()) Lang.tl("ไม่เลือกเลย", "None") else Lang.tl("ทั้งหมด", "All"),
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    TextButton(
+                        enabled = selectedIds.isNotEmpty(),
+                        onClick = {
+                            onDeleteDownloads(selectedIds)
+                            selectedIds = emptySet()
+                            selecting = false
+                        },
+                    ) {
+                        Text(
+                            Lang.tl("ลบ (${selectedIds.size})", "Delete (${selectedIds.size})"),
+                            color = if (selectedIds.isEmpty()) TextSecondary else AccentRed,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         }
@@ -880,6 +986,44 @@ private fun PhoneLibraryScreen(
             }
         }
 
+        // จัดเรียง: วันที่ / ชื่อ / ขนาด (แตะซ้ำ = สลับมาก↔น้อย)
+        if (section == 0 && downloads.isNotEmpty()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 10.dp),
+            ) {
+                listOf(
+                    com.ytnx.app.ui.model.LibrarySort.DATE to Lang.tl("วันที่", "Date"),
+                    com.ytnx.app.ui.model.LibrarySort.NAME to Lang.tl("ชื่อ", "Name"),
+                    com.ytnx.app.ui.model.LibrarySort.SIZE to Lang.tl("ขนาด", "Size"),
+                ).forEach { (kind, label) ->
+                    val active = sort == kind
+                    val arrow = if (!active) "" else if (sortDesc) " ↓" else " ↑"
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (active) AccentRed.copy(alpha = 0.16f) else BgElevated)
+                            .clickable {
+                                if (active) {
+                                    onSortChange(kind, !sortDesc)
+                                } else {
+                                    // ค่าเริ่มต้นที่คนคาดหวัง: ใหม่สุดก่อน / ใหญ่สุดก่อน / ก→ฮ
+                                    onSortChange(kind, kind != com.ytnx.app.ui.model.LibrarySort.NAME)
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = label + arrow,
+                            color = if (active) Color(0xFFFF6B84) else TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+        }
+
         if (section == 0) {
             if (downloads.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -890,14 +1034,32 @@ private fun PhoneLibraryScreen(
                 }
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(downloads, key = { it.video.id }) { item ->
-                        val running = item.state == DownloadState.RUNNING
+                    items(sortedDownloads, key = { it.video.id }) { item ->
+                        // QUEUED ก็นับเป็น "กำลังทำอยู่" — ยังยกเลิกได้ และยังไม่ควรกดเล่น
+                        val running = item.state == DownloadState.RUNNING || item.state == DownloadState.QUEUED
+                        val selectable = !running
+                        val isSelected = item.video.id in selectedIds
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(BgSurface)
-                                .clickable(enabled = item.state == DownloadState.DONE) { onPlay(item.video) }
+                                .background(if (isSelected) BgElevated else BgSurface)
+                                .border(
+                                    width = if (isSelected) 1.dp else 0.dp,
+                                    color = if (isSelected) AccentRed else Color.Transparent,
+                                    shape = RoundedCornerShape(12.dp),
+                                )
+                                .clickable(enabled = item.state == DownloadState.DONE || (selecting && selectable)) {
+                                    if (selecting && selectable) {
+                                        selectedIds = if (isSelected) {
+                                            selectedIds - item.video.id
+                                        } else {
+                                            selectedIds + item.video.id
+                                        }
+                                    } else if (item.state == DownloadState.DONE) {
+                                        onPlay(item.video)
+                                    }
+                                }
                                 .padding(10.dp),
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -915,6 +1077,7 @@ private fun PhoneLibraryScreen(
                                     Text(item.video.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
                                     Text(
                                         text = when (item.state) {
+                                            DownloadState.QUEUED -> Lang.tl("อยู่ในคิว — รอให้ไฟล์ที่กำลังโหลดเสร็จก่อน (สูงสุด 2 ไฟล์พร้อมกัน)", "Queued — waits for a free slot (max 2 at a time)")
                                             DownloadState.RUNNING -> Lang.tl("กำลังดาวน์โหลด ${(item.progress * 100).toInt()}% · ${item.sizeLabel}", "Downloading ${(item.progress * 100).toInt()}% · ${item.sizeLabel}")
                                             DownloadState.DONE -> Lang.tl("${item.quality} · ${item.sizeLabel} · พร้อมเล่นออฟไลน์", "${item.quality} · ${item.sizeLabel} · ready offline")
                                             DownloadState.INTERRUPTED -> Lang.tl("โหลดไม่จบ — แตะ ⬇ ที่การ์ดเพื่อโหลดใหม่", "Download incomplete — tap ⬇ on the card to retry")
@@ -929,7 +1092,13 @@ private fun PhoneLibraryScreen(
                                         modifier = Modifier.padding(top = 4.dp),
                                     )
                                 }
-                                if (running) {
+                                if (selecting && selectable) {
+                                    Icon(
+                                        imageVector = if (isSelected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = if (isSelected) Lang.tl("เลือกแล้ว", "Selected") else Lang.tl("ยังไม่เลือก", "Not selected"),
+                                        tint = if (isSelected) AccentRed else TextSecondary,
+                                    )
+                                } else if (running) {
                                     IconButton(onClick = { onCancelDownload(item.video.id) }) {
                                         Icon(Icons.Default.Close, contentDescription = Lang.tl("ยกเลิก", "Cancel"), tint = TextSecondary)
                                     }
@@ -1351,10 +1520,11 @@ private fun PhonePlayerScreen(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 10.dp)) {
                         val dl = download
-                        val running = dl?.state == DownloadState.RUNNING
+                        val running = dl?.state == DownloadState.RUNNING || dl?.state == DownloadState.QUEUED
                         val done = dl?.state == DownloadState.DONE
                         val downloadLabel = when {
                             dl == null -> Lang.tl("⬇ ดาวน์โหลด", "⬇ Download")
+                            dl.state == DownloadState.QUEUED -> Lang.tl("⏳ รอคิว", "⏳ Queued")
                             running -> "⏳ ${(dl.progress * 100).toInt()}% · ${dl.sizeLabel}"
                             done -> Lang.tl("✓ ออฟไลน์แล้ว ${dl.quality}", "✓ Saved offline ${dl.quality}")
                             else -> Lang.tl("↻ ลองดาวน์โหลดใหม่", "↻ Retry download")
@@ -2176,6 +2346,8 @@ private fun VideoActionDialog(
     onOpenChannel: () -> Unit,
     /** คลิปที่ดาวน์โหลดไว้แล้วไม่ต้องโชว์ปุ่มดาวน์โหลดซ้ำ */
     showDownload: Boolean = true,
+    /** true = มีไฟล์เดิมที่ล้มเหลว/โหลดไม่จบ → ใช้คำว่า "ดาวน์โหลดใหม่" */
+    retryDownload: Boolean = false,
     /** ปุ่มลบ — แสดงเฉพาะตอนเปิดเมนูจากคลัง (ออฟไลน์/ประวัติ) */
     deleteLabel: String = "",
     onDelete: (() -> Unit)? = null,
@@ -2191,7 +2363,16 @@ private fun VideoActionDialog(
                 ActionMenuRow(Lang.tl("➕  เพิ่มเข้าคิวเล่น", "➕  Add to queue"), onAddToQueue)
                 ActionMenuRow(Lang.tl("📺  ดูช่อง ${video.channel}", "📺  Channel: ${video.channel}"), onOpenChannel)
                 ActionMenuRow(Lang.tl("📋  เพิ่มในเพลย์ลิสต์", "📋  Add to playlist"), onAddToPlaylist)
-                if (showDownload) ActionMenuRow(Lang.tl("⬇  ดาวน์โหลดไว้ออฟไลน์", "⬇  Download for offline"), onDownload)
+                if (showDownload) {
+                    ActionMenuRow(
+                        if (retryDownload) {
+                            Lang.tl("⬇  ดาวน์โหลดใหม่ (เริ่มจากต้น)", "⬇  Download again (from the start)")
+                        } else {
+                            Lang.tl("⬇  ดาวน์โหลดไว้ออฟไลน์", "⬇  Download for offline")
+                        },
+                        onDownload,
+                    )
+                }
                 if (onDelete != null && deleteLabel.isNotBlank()) {
                     ActionMenuRow("🗑  $deleteLabel", onDelete)
                 }

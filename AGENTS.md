@@ -41,4 +41,5 @@
 - `/tmp` หายได้ — source refs อยู่ใน `/tmp/opencode/yt-app-design/refs` (clone ใหม่ได้ด้วย depth 1)
 
 ## สถานะปัจจุบัน
-ดู `PROJECT_MEMORY.md` — 5 ธ.ค. 2026: M0 กำลังทำ — build ผ่าน + พิสูจน์ API (VISIONOS→HLS) จาก PC แล้ว · ค้างทดสอบบนอุปกรณ์จริง
+ดูหัวข้อ "สถานะปัจจุบัน" ใน `PROJECT_MEMORY.md` (ใหม่สุดอยู่บน) — อย่าเชื่อวันที่ในบรรทัดนี้ ให้เชื่อ PROJECT_MEMORY
+- ณ 15 ธ.ค. 2026: มือถือ v0.4-m5+ · ซับไตเติลเลือกภาษาได้ (Compose overlay) · แก้ "เล่นไม่ได้ชั่วคราว" แล้ว

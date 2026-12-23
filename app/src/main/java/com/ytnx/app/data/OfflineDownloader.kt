@@ -77,11 +77,73 @@ object OfflineDownloader {
     fun isDownloaded(context: Context, videoId: String): Boolean =
         masterFile(context, videoId).isFile
 
-    /** พื้นที่ที่ไฟล์ออฟไลน์ใช้จริง (ไบต์) — ใช้แสดงในหน้าคลัง */
-    fun totalBytes(context: Context): Long {
+    /**
+     * พื้นที่ที่ไฟล์ออฟไลน์ใช้จริง (ไบต์) — เดินไฟล์ทุกไฟล์
+     *
+     * ระวัง: คลังจริงบนเครื่องมี ~150,000 ไฟล์ (18 GB) → เดินรอบหนึ่งใช้เวลา ~9 วินาที
+     * (วัดจริงบน Infinix 15 ธ.ค. 2026) ห้ามเรียกบน main thread และไม่ควรเรียกทุกครั้งที่เปิดแอป
+     * → ใช้ [cachedBytes] ตอนเปิดแอป, เรียกตัวนี้เฉพาะเมื่อแคชถูกทำเครื่องหมายว่าเก่า ([invalidateBytes])
+     */
+    fun totalBytes(context: Context): Long = scanStorage(context).totalBytes
+
+    /** ผลการเดินดูโฟลเดอร์ออฟไลน์หนึ่งรอบ: ขนาดรวม + ขนาดแยกตามคลิป */
+    data class StorageScan(val totalBytes: Long, val perVideo: Map<String, Long>)
+
+    /**
+     * เดินไฟล์ทุกไฟล์ครั้งเดียว ได้ทั้งขนาดรวมและขนาดต่อคลิป
+     * (ใช้เติมข้อมูลให้รายการเก่าที่ไม่มีขนาดบันทึกไว้ — งานหนัก เรียกจาก background เท่านั้น)
+     */
+    fun scanStorage(context: Context): StorageScan {
         val root = File(context.filesDir, "offline")
-        val dirs = root.listFiles()?.filter { it.isDirectory } ?: return 0L
-        return dirs.sumOf { dir -> dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
+        val dirs = root.listFiles()?.filter { it.isDirectory } ?: return StorageScan(0L, emptyMap())
+        var total = 0L
+        val per = HashMap<String, Long>(dirs.size)
+        for (dir in dirs) {
+            var size = 0L
+            dir.walkTopDown().forEach { if (it.isFile) size += it.length() }
+            per[dir.name] = size
+            total += size
+        }
+        return StorageScan(total, per)
+    }
+
+    /** เวลาที่ไฟล์ออฟไลน์ถูกเขียนครั้งล่าสุด — ใช้เป็น "วันที่โหลด" ของรายการเก่า */
+    fun savedAtMillis(context: Context, videoId: String): Long =
+        masterFile(context, videoId).lastModified()
+
+    // ---------- แคชขนาดพื้นที่ (กันเปิดแอปช้าเพราะเดินไฟล์แสนไฟล์) ----------
+
+    private const val PREFS = "ytnx_offline_v1"
+    private const val KEY_BYTES = "offline_bytes"
+    private const val KEY_DIRTY = "offline_bytes_dirty"
+
+    /** ขนาดที่แคชไว้ — อ่านได้ทันที (ไม่แตะดิสก์) */
+    fun cachedBytes(context: Context): Long =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_BYTES, 0L)
+
+    /** ทำเครื่องหมายว่าแคชเก่า (เรียกหลังดาวน์โหลดเสร็จ/ลบไฟล์) */
+    fun invalidateBytes(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_DIRTY, true).apply()
+    }
+
+    /**
+     * คืนขนาดพื้นที่: ใช้แคชถ้ายังไม่เก่า ไม่งั้นเดินไฟล์จริง (งานหนัก) แล้วเก็บลงแคช
+     * เรียกจาก background thread เท่านั้น
+     */
+    fun refreshBytesIfNeeded(context: Context): Long {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val cached = p.getLong(KEY_BYTES, 0L)
+        if (!p.getBoolean(KEY_DIRTY, false) && cached > 0L) return cached
+        val bytes = totalBytes(context)
+        p.edit().putLong(KEY_BYTES, bytes).putBoolean(KEY_DIRTY, false).apply()
+        return bytes
+    }
+
+    /** เก็บค่าที่วัดได้ลงแคช (ให้การเปิดแอปครั้งต่อไปไม่ต้องเดินไฟล์) */
+    fun storeBytes(context: Context, bytes: Long) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putLong(KEY_BYTES, bytes).putBoolean(KEY_DIRTY, false).apply()
     }
 
     fun delete(context: Context, videoId: String) {

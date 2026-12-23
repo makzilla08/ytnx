@@ -19,7 +19,8 @@ data class CustomTab(
     val query: String,
 )
 
-enum class DownloadState { RUNNING, DONE, FAILED, INTERRUPTED }
+/** QUEUED = อยู่ในคิว รอไฟล์ที่กำลังโหลดอยู่เสร็จ (โหลดพร้อมกันสูงสุด 2 ไฟล์) */
+enum class DownloadState { QUEUED, RUNNING, DONE, FAILED, INTERRUPTED }
 
 data class OfflineItem(
     val video: VideoItem,
@@ -30,7 +31,14 @@ data class OfflineItem(
     val folder: String? = null,
     val state: DownloadState = DownloadState.DONE,
     val error: String? = null,
+    /** ขนาดจริงบนดิสก์ (ไบต์) — ใช้วัดพื้นที่และจัดเรียงตามขนาด */
+    val bytes: Long = 0L,
+    /** เวลาที่โหลดเสร็จ (ms) — ใช้จัดเรียงตามวันที่ · 0 = ไม่รู้ (ไฟล์รุ่นเก่า) */
+    val savedAt: Long = 0L,
 )
+
+/** วิธีจัดเรียงในคลังออฟไลน์ */
+enum class LibrarySort { DATE, NAME, SIZE }
 
 data class PlaylistItem(
     val id: String,

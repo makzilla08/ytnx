@@ -135,6 +135,10 @@ class MainActivity : ComponentActivity() {
 
     private val downloadJobs = HashMap<String, AtomicBoolean>()
 
+    /** การจัดเรียงในคลัง (จำข้ามการเปิดแอป) */
+    private var librarySort by mutableStateOf(com.ytnx.app.ui.model.LibrarySort.DATE)
+    private var librarySortDesc by mutableStateOf(true)
+
     private data class FeedEntry(val savedAt: Long, val videos: List<VideoItem>)
 
     private val feedCache = java.util.concurrent.ConcurrentHashMap<String, FeedEntry>()
@@ -267,28 +271,60 @@ class MainActivity : ComponentActivity() {
             runCatching { OfflineDownloader.cleanupOrphans(this) }
         }
         settings = YtnxStore.settings
+        librarySort = YtnxStore.librarySort
+        librarySortDesc = YtnxStore.librarySortDesc
         // ภาษา UI: ตั้งก่อน compose ครั้งแรก — "system" = ตามภาษาเครื่อง
         Lang.apply(settings.language)
         history = YtnxStore.history
-        // ตรวจไฟล์ offline ทั้งโฟลเดอร์ + เดินดูรายการ = งาน I/O หนัก → ทำหลังเฟรมแรก ไม่ให้ค้างเปิดแอป
+        // ตรวจไฟล์ offline + เดินดูรายการ = งาน I/O หนัก → ทำหลังเฟรมแรก ไม่ให้ค้างเปิดแอป
+        // แบ่งเป็น 2 จังหวะ: (1) เช็คแค่ master.m3u8 ต่อคลิป (50 ไฟล์) แล้วโชว์คลังทันที
+        //                   (2) ค่อยวัดพื้นที่จริงเบื้องหลัง — การเดินไฟล์ 150k ไฟล์ใช้ ~9 วินาที
+        //                       (วัดจริง 15 ธ.ค. 2026) เดิมมันบล็อกการโชว์คลัง = "เปิดแอปแล้วคลังช้ามาก"
         thread(name = "yt-downloads-scan") {
             val mapped = runCatching {
                 YtnxStore.downloads.mapNotNull { item ->
                     if (OfflineDownloader.isDownloaded(this, item.video.id)) {
-                        item.copy(state = DownloadState.DONE, progress = 1f, error = null)
-                    } else if (item.state == DownloadState.INTERRUPTED) {
-                        item
+                        item.copy(
+                            state = DownloadState.DONE,
+                            progress = 1f,
+                            error = null,
+                            // ไฟล์รุ่นเก่าไม่มีวันที่บันทึกไว้ → ใช้เวลาที่ไฟล์ถูกเขียน (ถูกและพอเชื่อได้)
+                            savedAt = item.savedAt.takeIf { it > 0L }
+                                ?: OfflineDownloader.savedAtMillis(this, item.video.id),
+                        )
+                    } else if (item.state == DownloadState.INTERRUPTED || item.state == DownloadState.QUEUED) {
+                        // คิวที่ค้างจากรอบก่อน (process ถูกฆ่า) = ยังไม่เริ่มโหลด → ให้กดโหลดใหม่
+                        item.copy(state = DownloadState.INTERRUPTED, progress = 0f)
                     } else {
                         null
                     }
                 }
             }.getOrDefault(emptyList())
-            val bytes = runCatching { OfflineDownloader.totalBytes(this) }.getOrDefault(0L)
             runOnUiThread {
                 // รายการที่โหลดค้าง: เก็บไว้ให้เห็น + กดโหลดใหม่ได้ แทนที่จะหายเงียบ ๆ
                 YtnxStore.downloads = mapped
                 downloads = mapped
-                storageBytes = bytes
+                storageBytes = runCatching { OfflineDownloader.cachedBytes(this) }.getOrDefault(0L)
+            }
+            // รายการเก่ายังไม่มีขนาดจริง → เดินไฟล์ครั้งเดียว เติมทีละคลิป (ทำครั้งเดียวแล้วจำไว้)
+            if (mapped.any { it.bytes <= 0L }) {
+                val scan = runCatching { OfflineDownloader.scanStorage(this) }.getOrNull()
+                if (scan != null) {
+                    OfflineDownloader.storeBytes(this, scan.totalBytes)
+                    val filled = mapped.map { it.copy(bytes = scan.perVideo[it.video.id] ?: it.bytes) }
+                    runOnUiThread {
+                        YtnxStore.downloads = filled
+                        // เติมขนาดเข้าลิสต์ที่ UI ถืออยู่ตรง ๆ (รายการอาจถูกแก้ระหว่างเดินไฟล์)
+                        downloads = downloads.map { cur ->
+                            cur.copy(bytes = scan.perVideo[cur.video.id] ?: cur.bytes)
+                        }
+                        storageBytes = scan.totalBytes
+                    }
+                }
+            } else {
+                // วัดพื้นที่: ใช้แคชก่อน — เดินไฟล์จริงเฉพาะเมื่อเพิ่งดาวน์โหลด/ลบ
+                val bytes = runCatching { OfflineDownloader.refreshBytesIfNeeded(this) }.getOrDefault(0L)
+                runOnUiThread { storageBytes = bytes }
             }
         }
         // เปิดแอปใหม่: ให้มินิเพลเยอร์ถือคลิปล่าสุดไว้ กดเล่นแล้วไปต่อจากตำแหน่งเดิม
@@ -382,17 +418,21 @@ class MainActivity : ComponentActivity() {
                     onBindPlayerView = { view -> bindPlayerView(view) },
                     onDetachPlayerView = { view -> detachPlayerView(view) },
                     onDownload = { video -> startDownload(video) },
-                    onCancelDownload = { id ->
-                        downloadJobs[id]?.set(true)
-                    },
-                    onDeleteDownload = { item ->
-                        // ลบไฟล์หลายร้อย segment = งาน I/O หนัก → เอาออกจากลิสต์ทันที แล้วลบเบื้องหลัง
-                        downloads = downloads.filterNot { it.video.id == item.video.id }
-                        YtnxStore.downloads = downloads
-                        deleteOfflineInBackground(setOf(item.video.id))
+                    onCancelDownload = { id -> cancelDownload(id) },
+                    onDeleteDownload = { item -> removeDownloads(setOf(item.video.id)) },
+                    onDeleteDownloads = { ids -> removeDownloads(ids) },
+                    librarySort = librarySort,
+                    librarySortDesc = librarySortDesc,
+                    onLibrarySortChange = { sort, desc ->
+                        librarySort = sort
+                        librarySortDesc = desc
+                        YtnxStore.librarySort = sort
+                        YtnxStore.librarySortDesc = desc
                     },
                     storageBytes = storageBytes,
                     onDeleteAllDownloads = {
+                        // ล้างคิวที่ยังไม่เริ่มด้วย ไม่งั้นรายการที่รออยู่จะค้างในลิสต์
+                        synchronized(downloadQueue) { downloadQueue.clear() }
                         val ids = downloads.filter { it.state != DownloadState.RUNNING }
                             .map { it.video.id }
                             .toSet()
@@ -1207,9 +1247,23 @@ class MainActivity : ComponentActivity() {
         if (ids.isEmpty()) return
         thread(name = "yt-offline-delete") {
             ids.forEach { id -> runCatching { OfflineDownloader.delete(this, id) } }
-            val bytes = runCatching { OfflineDownloader.totalBytes(this) }.getOrDefault(0L)
+            OfflineDownloader.invalidateBytes(this)
+            val bytes = runCatching { OfflineDownloader.refreshBytesIfNeeded(this) }.getOrDefault(0L)
             runOnUiThread { storageBytes = bytes }
         }
+    }
+
+    /**
+     * ลบรายการออฟไลน์ (เลือกได้หลายรายการ) — เอาออกจากลิสต์ทันที แล้วลบไฟล์เบื้องหลัง
+     * ไฟล์หลายร้อย segment ต่อคลิป = งาน I/O หนัก ห้ามทำบน main thread
+     */
+    private fun removeDownloads(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        synchronized(downloadQueue) { downloadQueue.removeAll { it.id in ids } }
+        ids.forEach { id -> downloadJobs[id]?.set(true) }
+        downloads = downloads.filterNot { it.video.id in ids }
+        YtnxStore.downloads = downloads
+        deleteOfflineInBackground(ids)
     }
 
     /**
@@ -1218,27 +1272,77 @@ class MainActivity : ComponentActivity() {
      * (เจอจริงบน Infinix 13 ธ.ค. 2026 หลังดาวน์โหลดเสร็จ/กดลบในคลัง)
      */
     private fun refreshStorageBytes() {
+        OfflineDownloader.invalidateBytes(this)
         thread(name = "yt-offline-size") {
-            val bytes = runCatching { OfflineDownloader.totalBytes(this) }.getOrDefault(0L)
+            val bytes = runCatching { OfflineDownloader.refreshBytesIfNeeded(this) }.getOrDefault(0L)
             runOnUiThread { storageBytes = bytes }
         }
     }
 
+    /** โหลดพร้อมกันได้สูงสุดกี่ไฟล์ — เกินกว่านี้เน็ต/ดิสก์แย่งกันจนทุกไฟล์ช้ากว่าที่ควร */
+    private val MAX_PARALLEL_DOWNLOADS = 2
+
+    /** คิวรอเริ่ม (มากกว่า [MAX_PARALLEL_DOWNLOADS] = เข้าคิวก่อน) */
+    private val downloadQueue = ArrayDeque<VideoItem>()
+
+    /** จำนวนไฟล์ที่กำลังโหลดอยู่จริง */
+    private var activeDownloads = 0
+
     private fun startDownload(video: VideoItem) {
         if (downloads.any { it.video.id == video.id && it.state != DownloadState.FAILED && it.state != DownloadState.INTERRUPTED }) return
-        val cancel = AtomicBoolean(false)
-        downloadJobs[video.id] = cancel
         downloads = listOf(
             OfflineItem(
                 video = video,
                 quality = settings.downloadQuality,
-                sizeLabel = "0 MB",
+                sizeLabel = Lang.tl("รอคิว", "Queued"),
                 progress = 0f,
                 folder = video.id,
-                state = DownloadState.RUNNING,
+                state = DownloadState.QUEUED,
             ),
         ) + downloads.filterNot { it.video.id == video.id }
         YtnxStore.downloads = downloads
+        synchronized(downloadQueue) { downloadQueue.addLast(video) }
+        dispatchDownloads()
+    }
+
+    /**
+     * เริ่มไฟล์ถัดไปจากคิวเท่าที่มีช่องว่าง (สูงสุด [MAX_PARALLEL_DOWNLOADS]) — เรียกจาก main thread
+     * ทุกครั้งที่มีไฟล์จบ/ล้ม จะปล่อยช่องแล้วเรียกฟังก์ชันนี้อีกครั้ง
+     */
+    private fun dispatchDownloads() {
+        while (true) {
+            val next = synchronized(downloadQueue) {
+                if (activeDownloads >= MAX_PARALLEL_DOWNLOADS) return
+                val item = downloadQueue.removeFirstOrNull() ?: return
+                activeDownloads++
+                item
+            }
+            runDownload(next)
+        }
+    }
+
+    private fun cancelDownload(id: String) {
+        val job = downloadJobs[id]
+        if (job != null) {
+            job.set(true)
+            return
+        }
+        // ยังไม่เริ่มโหลด (อยู่ในคิว): เอาออกจากคิวแล้วลบรายการทิ้ง
+        synchronized(downloadQueue) { downloadQueue.removeAll { it.id == id } }
+        downloads = downloads.filterNot { it.video.id == id }
+        YtnxStore.downloads = downloads
+    }
+
+    private fun runDownload(video: VideoItem) {
+        val cancel = AtomicBoolean(false)
+        downloadJobs[video.id] = cancel
+        Log.i(TAG, "download start ${video.id} — กำลังโหลด ${activeDownloads}/$MAX_PARALLEL_DOWNLOADS · รอคิว ${downloadQueue.size}")
+        runOnUiThread {
+            downloads = downloads.map {
+                if (it.video.id == video.id) it.copy(state = DownloadState.RUNNING, progress = 0f) else it
+            }
+            YtnxStore.downloads = downloads
+        }
 
         thread(name = "yt-download-${video.id}") {
             try {
@@ -1289,6 +1393,8 @@ class MainActivity : ComponentActivity() {
                                 folder = dl.folder,
                                 state = DownloadState.DONE,
                                 error = null,
+                                bytes = dl.bytes,
+                                savedAt = System.currentTimeMillis(),
                             )
                         } else it
                     }
@@ -1317,6 +1423,9 @@ class MainActivity : ComponentActivity() {
                 deleteOfflineInBackground(setOf(video.id))
             } finally {
                 downloadJobs.remove(video.id)
+                synchronized(downloadQueue) { activeDownloads-- }
+                Log.i(TAG, "download end ${video.id} — กำลังโหลด $activeDownloads/$MAX_PARALLEL_DOWNLOADS · รอคิว ${downloadQueue.size}")
+                runOnUiThread { dispatchDownloads() }
             }
         }
     }

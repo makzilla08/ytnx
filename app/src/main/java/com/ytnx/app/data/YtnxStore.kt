@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.ytnx.app.ui.model.CustomTab
 import com.ytnx.app.ui.model.DownloadState
+import com.ytnx.app.ui.model.LibrarySort
 import com.ytnx.app.ui.model.OfflineItem
 import com.ytnx.app.ui.model.PlaylistItem
 import com.ytnx.app.ui.model.SampleCatalog
@@ -63,6 +64,8 @@ object YtnxStore {
     private const val KEY_DOWNLOAD_QUALITY = "settings_download_quality"
     private const val KEY_QUALITY_DEFAULT_V2 = "settings_quality_default_v2"
     private const val KEY_LANGUAGE = "settings_language"
+    private const val KEY_LIB_SORT = "library_sort"
+    private const val KEY_LIB_SORT_DESC = "library_sort_desc"
 
     private const val HISTORY_LIMIT = 200
     private val lock = Any()
@@ -168,6 +171,8 @@ object YtnxStore {
                     folder = o.optString("folder", null),
                     state = state,
                     error = if (state == DownloadState.INTERRUPTED) "โหลดไม่จบ — ปิดแอประหว่างดาวน์โหลด" else null,
+                    bytes = o.optLong("bytes", 0L),
+                    savedAt = o.optLong("savedAt", 0L),
                 )
             }
         }.getOrDefault(emptyList())
@@ -182,9 +187,23 @@ object YtnxStore {
                         .put("folder", item.folder)
                         .put("state", item.state.name)
                         .put("progress", item.progress.toDouble())
+                        .put("bytes", item.bytes)
+                        .put("savedAt", item.savedAt)
                 },
             ).apply()
         }
+
+    // ---------- การจัดเรียงในคลัง ----------
+
+    var librarySort: LibrarySort
+        get() = runCatching {
+            LibrarySort.valueOf(p().getString(KEY_LIB_SORT, LibrarySort.DATE.name) ?: LibrarySort.DATE.name)
+        }.getOrDefault(LibrarySort.DATE)
+        set(value) = p().edit().putString(KEY_LIB_SORT, value.name).apply()
+
+    var librarySortDesc: Boolean
+        get() = p().getBoolean(KEY_LIB_SORT_DESC, true)
+        set(value) = p().edit().putBoolean(KEY_LIB_SORT_DESC, value).apply()
 
     // ---------- คิวเล่น ----------
 
