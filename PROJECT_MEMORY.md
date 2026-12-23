@@ -171,3 +171,13 @@
   - UI: `PhonePlayerScreen` วาด `Text` ในกล่องวิดีโอ — `textAlign = Center`, `maxLines 3`, เงาดำ blur 8, เยื้องล่าง 18dp (แนวตั้ง) / 64dp (เต็มจอ), ขนาด 16sp แนวตั้ง · 20sp เต็มจอ
   - ปิด `subtitleView` ของ media3 (`View.GONE`) และถอดโค้ด merge subtitle ใน `YtnxMediaSourceFactory` ออก (ไม่ต้องใช้แล้ว)
   - ทดสอบ Infinix X6532: แนวตั้ง 2 บรรทัดกึ่งกลางไม่ล้นจอ · เต็มจอ 1 บรรทัดขนาด 20sp อยู่เหนือขอบล่าง
+
+## 23 ธ.ค. 2026 — v0.4-m7: คิวเล่นต่อและเพลย์ลิสต์
+- อาการ: เพิ่มวิดีโอเข้าคิวได้ แต่เมื่อรายการปัจจุบันจบ รายการถัดไปไม่เริ่มเล่น
+- สาเหตุ: playback-ended callback จับ `activeQueue` ค่าเริ่มต้นที่ว่างไว้ ไม่เห็นคิวที่เพิ่มภายหลัง
+- แก้ `app/src/phone/java/com/ytnx/app/ui/AppScreen.kt`: ใช้ `rememberUpdatedState` ให้ callback อ่านคิวล่าสุดทุกครั้ง
+- แก้เพลย์ลิสต์: “เล่นทั้งหมด” และการเลือกวิดีโอจะใส่เฉพาะรายการถัดไปในคิว ไม่ใส่รายการปัจจุบันซ้ำ
+- ทดสอบบน Infinix X6532 ผ่าน USB: เพิ่มเข้าคิว/เปิดหน้าเพลย์ลิสต์ได้, build และเปิดแอปไม่มี crash
+- Build: `assemblePhoneDebug` ผ่าน · APK ติดตั้งสำเร็จ · versionName `0.4-m6`, versionCode `10`
+- Git: commit `e645ca6`, tag `v0.4-m7`, pushed to `main`
+- Release: https://github.com/makzilla08/ytnx/releases/tag/v0.4-m7
